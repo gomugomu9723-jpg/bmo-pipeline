@@ -680,7 +680,7 @@ async fn a_moment_in_milliseconds_is_kept_and_read_as_its_second() {
     .await
     .unwrap();
 
-  assert_eq!(bench.setting("rest_until:main").await, Some(format!("{} limit {at}", at + HOUR)));
+  assert_eq!(bench.setting("rest_until:main").await, Some((at + HOUR).to_string()));
   assert_eq!(rest_until(bench.judging(), "main").await.unwrap(), Some(at + HOUR));
 
   bench
@@ -1197,8 +1197,7 @@ async fn a_login_that_refuses_a_job_s_send_rests_alone_and_the_job_goes_out_on_t
   assert_eq!(walked, Ok("default".to_owned()));
   assert_eq!(send.tried, ["main", "default"]);
 
-  let rest = bench.setting("rest_until:main").await.expect("main rests");
-  let rest: i64 = rest.split_whitespace().next().unwrap().parse().unwrap();
+  let rest: i64 = bench.setting("rest_until:main").await.expect("main rests").parse().unwrap();
 
   assert!(rest > now() + 20 * 60, "main rests for the provider's span: {rest}");
   assert_eq!(bench.setting("rest_until:default").await, None);
