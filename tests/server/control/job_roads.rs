@@ -2187,12 +2187,12 @@ async fn a_job_whose_codex_login_meets_its_limit_goes_on_on_the_next_codex_login
     .await;
 
   let mut carrier = Ends {
-    ends: VecDeque::from([limit(), TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([limit(), SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
   let (state, outcome, _, _) = carry_job(&ground, &job(), &mut carrier).await.unwrap().expect("an end");
   let went: Vec<(String, Option<String>)> = carrier
-    .turns
+    .sends
     .iter()
     .map(|(road, _, _)| (road.provider.clone(), road.account.clone()))
     .collect();
