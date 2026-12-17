@@ -1,5 +1,5 @@
 //! A running job's stage moved to another seat (docs/api.md, 「assignments and jobs」): the supervisor's move
-//! whoever or whatever its turn was answering, judged as a launch judges a seat, kept on the job's own record of
+//! whoever or whatever its send was answering, judged as a launch judges a seat, kept on the job's own record of
 //! its stages' seats and written to the item's labels through the job's lease.
 
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use agency_server::door::execution::cancelled;
 use agency_server::now_ms;
 use agency_server::places::Ground;
 use agency_server::queue::stops::job_move_reason;
-use agency_server::turn_pickup::{InFlight, keep};
+use agency_server::run_pickup::{InFlight, keep};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
@@ -139,7 +139,7 @@ async fn stood() -> (Scratch, Peers, u16) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_move_needs_no_turn_of_its_own_and_names_one_job_and_one_seat() {
+async fn a_move_needs_no_send_of_its_own_and_names_one_job_and_one_seat() {
   let (scratch, peers, port) = stood().await;
   let agent = "moving-chat-agent";
   let ask = |extra: Value| {
@@ -157,7 +157,7 @@ async fn a_move_needs_no_turn_of_its_own_and_names_one_job_and_one_seat() {
     held.leases.insert(9);
   }
 
-  // The supervisor carries no turn at all: the stage under way is moved as its own word, and the seat is kept.
+  // The supervisor carries no send at all: the stage under way is moved as its own word, and the seat is kept.
   let (status, moved) = job_move(port, ask(json!({}))).await;
 
   assert_eq!(status, 200, "{moved}");
@@ -167,7 +167,7 @@ async fn a_move_needs_no_turn_of_its_own_and_names_one_job_and_one_seat() {
     "{moved}"
   );
 
-  // Another supervisor moves a stage still to come, its turn answering a room's messages rather than its owner's
+  // Another supervisor moves a stage still to come, its send answering a room's messages rather than its owner's
   // word: the move is made just the same.
   let (status, moved) = job_move(
     port,
@@ -372,14 +372,13 @@ async fn a_move_the_job_service_refuses_leaves_the_job_as_it_stood() {
   assert_eq!(kept(&scratch, 7).await, seats());
 }
 
-// A turn of job 7 kept in flight under the run `job-7`, as a program carrying it across agency's restart is.
+// A send of job 7 kept in flight under the run `job-7`, as a program carrying it across agency's restart is.
 async fn carried_by_a_program(scratch: &Scratch) {
   scratch.run(r#"UPDATE "jobs" SET "run_name" = 'job-7' WHERE "id" = 7"#, vec![]).await;
   keep(
     scratch.db(),
     &InFlight {
       session: "worker-7@worker".into(),
-      turn: 1,
       run: "job-7".into(),
       key: None,
       agent: "worker-7".into(),
@@ -394,9 +393,9 @@ async fn carried_by_a_program(scratch: &Scratch) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_move_of_the_stage_under_way_asks_the_turn_carrying_it_to_end_and_no_other_move_does() {
+async fn a_move_of_the_stage_under_way_asks_the_send_carrying_it_to_end_and_no_other_move_does() {
   let (scratch, peers, port) = stood().await;
-  let agent = "turn-moving-chat-agent";
+  let agent = "send-moving-chat-agent";
 
   running(&scratch, 7, 41, 9, Some(2)).await;
   {
@@ -406,7 +405,7 @@ async fn a_move_of_the_stage_under_way_asks_the_turn_carrying_it_to_end_and_no_o
     held.leases.insert(9);
   }
 
-  // No turn carries the job: the seat is written and nothing is asked to end.
+  // No send carries the job: the seat is written and nothing is asked to end.
   let (status, moved) =
     job_move(port, json!({ "agentName": agent, "jobId": 7, "agent": "coder-02" })).await;
 
@@ -417,7 +416,7 @@ async fn a_move_of_the_stage_under_way_asks_the_turn_carrying_it_to_end_and_no_o
 
   carried_by_a_program(&scratch).await;
 
-  // A stage still to come, a turn at work on another: that turn goes on.
+  // A stage still to come, a send at work on another: that send goes on.
   let (status, moved) = job_move(
     port,
     json!({ "agentName": agent, "jobId": 7, "stage": "verification", "model": "deepseek-flash" }),
@@ -429,7 +428,7 @@ async fn a_move_of_the_stage_under_way_asks_the_turn_carrying_it_to_end_and_no_o
   assert_eq!(job_move_reason(scratch.db(), 7).await.unwrap(), None);
   assert!(!cancelled(scratch.db(), &["job-7"]).await.unwrap());
 
-  // The stage under way: its turn is asked to end, marked moved and its run cancelled, the call not waiting on it.
+  // The stage under way: its send is asked to end, marked moved and its run cancelled, the call not waiting on it.
   let (status, moved) =
     job_move(port, json!({ "agentName": agent, "jobId": 7, "agent": "coder-01" })).await;
 
@@ -442,7 +441,7 @@ async fn a_move_of_the_stage_under_way_asks_the_turn_carrying_it_to_end_and_no_o
       .is_some_and(|why| why.contains("coder-01")),
     "the move mark says where the stage goes"
   );
-  assert!(cancelled(scratch.db(), &["job-7"]).await.unwrap(), "the turn's run is cancelled");
+  assert!(cancelled(scratch.db(), &["job-7"]).await.unwrap(), "the send's run is cancelled");
 
   let row = store::one(scratch.db(), r#"SELECT "state" FROM "jobs" WHERE "id" = 7"#, vec![])
     .await

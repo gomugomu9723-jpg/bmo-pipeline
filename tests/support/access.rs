@@ -44,7 +44,7 @@ pub async fn rows(scratch: &Scratch, home: &std::path::Path) {
   for (side, account) in [("seven", Some(7i64)), ("eight", Some(8)), ("platform", None)] {
     scratch
       .run(
-        r#"INSERT INTO "supervisors" ("name", "label", "session_scope", "turn_shape", "owner_account",
+        r#"INSERT INTO "supervisors" ("name", "label", "session_scope", "prompt_shape", "owner_account",
              "created_at", "updated_at")
            VALUES ($1, $1, 'room', 'pieces', $2, 0, 0)"#,
         vec![format!("sup-{side}").into(), account.into()],

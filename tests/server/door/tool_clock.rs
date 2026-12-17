@@ -19,6 +19,7 @@ use std::time::Duration;
 use agency_jobs::job_checks::{Checkouts, Ledger};
 use agency_server::door::execution::Identity;
 use agency_server::door::looks::GoneConfirm;
+use agency_server::door::resident::{Ending, ResidentRun, Seat, Timings, Watch};
 use agency_server::door::stall::{Progress, StallChange, StallClock};
 use agency_server::door::stand::Interrupt;
 use agency_server::door::tool_clock::{
@@ -26,8 +27,7 @@ use agency_server::door::tool_clock::{
   RestCall, RestClock, SilentCall, SilentClock, ToolClock, WaitedWork, Watch as ToolWatch, end_processes,
   task_processes,
 };
-use agency_server::door::turn::{Ending, Seat, Timings, Turn, Watch};
-use agency_server::job_run::claude::turn::work_clocks;
+use agency_server::job_run::claude::send::work_clocks;
 use agency_server::places::Ground;
 use agent_session::JobMark;
 use harness_providers::Machine;
@@ -64,7 +64,7 @@ impl Program {
     Self { child, pid }
   }
 
-  // A program making a shell call as the turn's program makes one: the call a shell of its own under it,
+  // A program making a shell call as the send's program makes one: the call a shell of its own under it,
   // its standard output and standard error on a file of its own.
   fn spawn_writing(script: &str, output: &Path) -> Self {
     let file = std::fs::File::create(output).unwrap();
@@ -93,9 +93,9 @@ impl Drop for Program {
   }
 }
 
-// A session id of this test's own. The door finds a turn's program by the session its command line carries
+// A session id of this test's own. The door finds a send's program by the session its command line carries
 // on the whole machine, so a fixed id would find the same test's program in another harness running beside
-// this one, and read that program's end as this turn's.
+// this one, and read that program's end as this send's.
 fn own_session(name: &str) -> String {
   format!("{name}-{}-{}", std::process::id(), agency_server::now_ms())
 }
@@ -574,7 +574,7 @@ async fn a_kept_wait_goes_on_and_is_asked_about_again_once_its_keep_runs_out() {
   assert!(again_at >= until, "not before its keep runs out: {}ms early", until - again_at);
   assert_eq!(again.last_line.as_deref(), Some("waiting for the other job to close"));
 
-  // A cut stops its processes and gives the words for the turn with the supervisor's reason.
+  // A cut stops its processes and gives the words for the send with the supervisor's reason.
   let cut = watch
     .answer("job-41", "t1", CallVerdict::Cut("it waits on another job's close".into()), again_at)
     .await;
@@ -583,7 +583,7 @@ async fn a_kept_wait_goes_on_and_is_asked_about_again_once_its_keep_runs_out() {
     .iter()
     .find(|line| line.contains("cut on the supervisor's call"))
     .expect("the cut line");
-  let words = cut.words.expect("the words for the turn");
+  let words = cut.words.expect("the words for the send");
 
   assert!(words.contains("it waits on another job's close") && words.contains("Bash"), "{words}");
   assert!(gone(pid_of(line)).await, "the cut call's process is gone: {line}");
@@ -795,7 +795,7 @@ async fn a_wait_on_the_job_s_own_work_that_stands_still_is_told_once_as_a_stall_
   assert!(stall.waits[0].tool.contains(&log), "naming the running command: {stall:?}");
   assert_eq!(stall.waits[0].lines, [waiting], "and the last lines of the log it waits on");
 
-  // The work writes new lines: the turn moves, said once, and is not told again while the work goes on.
+  // The work writes new lines: the send moves, said once, and is not told again while the work goes on.
   let mut changes = vec![];
 
   for step in 0..40u8 {
@@ -924,7 +924,7 @@ fn append(path: &Path, lines: &[Value]) {
 }
 
 // The lines a program writes: the words it was handed, a call it made, the answer to the call, and the end
-// of its turn.
+// of its send.
 fn handed(words: &str) -> Value {
   json!({ "type": "user", "message": { "role": "user", "content": words } })
 }
@@ -937,11 +937,11 @@ fn answer(words: &str) -> Value {
   }})
 }
 
-fn turn_end() -> Value {
+fn send_end() -> Value {
   json!({ "type": "system", "subtype": "turn_duration" })
 }
 
-// The lines a test's watcher keeps, and the call clock and the turn's bound it hands the door.
+// The lines a test's watcher keeps, and the call clock and the send's bound it hands the door.
 #[derive(Clone)]
 struct Notes(Arc<Mutex<Vec<String>>>, ToolClock, Option<Duration>);
 
@@ -954,12 +954,12 @@ impl Watch for Notes {
     Some(self.1.clone())
   }
 
-  fn turn_clock(&self) -> Option<Duration> {
+  fn send_clock(&self) -> Option<Duration> {
     self.2
   }
 }
 
-// The clocks the door is handed for a turn of the job named, or of a role session's turn where none is, as
+// The clocks the door is handed for a send of the job named, or of a role session's send where none is, as
 // their caller's watch hands them, the call clock's timings shortened so the test waits no real minutes.
 fn watched_as(notes: &Arc<Mutex<Vec<String>>>, job: Option<JobMark>) -> Notes {
   let clocks = work_clocks(job);
@@ -984,11 +984,11 @@ fn wrote(notes: &Arc<Mutex<Vec<String>>>, text: &str) -> bool {
   notes.lock().unwrap().iter().any(|line| line.contains(text))
 }
 
-// A job's turn whose program blocks on a pipe: the door cuts the call by its clock, the model is handed the
-// failed result, and the turn ends with its answer rather than waiting for ever. The job's watch still hands
-// the door its turn's hard bound beside the call clock.
+// A job's send whose program blocks on a pipe: the door cuts the call by its clock, the model is handed the
+// failed result, and the send ends with its answer rather than waiting for ever. The job's watch still hands
+// the door its send's hard bound beside the call clock.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_door_cuts_a_job_turn_s_blocked_call_and_the_turn_ends() {
+async fn the_door_cuts_a_job_send_s_blocked_call_and_the_send_ends() {
   let notes = Arc::new(Mutex::new(Vec::new()));
   let watch = watched_as(
     &notes,
@@ -998,7 +998,7 @@ async fn the_door_cuts_a_job_turn_s_blocked_call_and_the_turn_ends() {
     }),
   );
 
-  assert!(watch.2.is_some(), "a job's turn keeps its hard bound");
+  assert!(watch.2.is_some(), "a job's send keeps its hard bound");
   cut_and_answered("job-41", "worker", watch, &notes).await;
 }
 
@@ -1013,8 +1013,8 @@ async fn the_door_cuts_a_role_run_s_blocked_call_and_the_run_goes_on() {
   cut_and_answered("role-helper-1", "helper", watch, &notes).await;
 }
 
-// One turn put into a pane whose program makes a call that blocks on a pipe, watched with `watch`: the door
-// cuts the call, the program then answers, and the turn ends answered with the clock's lines kept.
+// One send put into a pane whose program makes a call that blocks on a pipe, watched with `watch`: the door
+// cuts the call, the program then answers, and the send ends answered with the clock's lines kept.
 async fn cut_and_answered(name: &str, role: &str, watch: Notes, notes: &Arc<Mutex<Vec<String>>>) {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
@@ -1041,7 +1041,7 @@ async fn cut_and_answered(name: &str, role: &str, watch: Notes, notes: &Arc<Mute
   append(&record, &[]);
 
   let command = vec!["bash".to_owned(), "-c".to_owned(), "the work".to_owned()];
-  // The blocked call begins only once the turn has made it, as a program's own call does: the script
+  // The blocked call begins only once the send has made it, as a program's own call does: the script
   // waits for the trigger the test writes with the tool_use.
   let trigger = home.path().join("go");
   let blocked = format!(
@@ -1051,7 +1051,7 @@ async fn cut_and_answered(name: &str, role: &str, watch: Notes, notes: &Arc<Mute
   );
   let program = Program::spawn_args(&["bash", "-c", &blocked, "--session-id", session]);
 
-  let turn = Turn {
+  let send = ResidentRun {
     name: name.into(),
     title: "the work".into(),
     seat: Seat::Own(herdr::Herdr::there(herdr_model.socket.clone()), None),
@@ -1140,7 +1140,7 @@ async fn cut_and_answered(name: &str, role: &str, watch: Notes, notes: &Arc<Mute
           { "type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": "killed" }
         ] } }),
         answer("the call was cut and the work went on"),
-        turn_end(),
+        send_end(),
       ],
     );
     herdr_for_writer.agent_status(&pane, "idle");
@@ -1150,35 +1150,35 @@ async fn cut_and_answered(name: &str, role: &str, watch: Notes, notes: &Arc<Mute
   let ended = tokio::time::timeout(Duration::from_secs(20), async {
     let mut watch = watch;
 
-    agency_server::door::turn::put(&ground, &turn, &mut watch).await
+    agency_server::door::resident::put(&ground, &send, &mut watch).await
   })
   .await
   .unwrap_or_else(|_| {
     panic!(
-      "the turn ends within its bound; notes: {:?}; writer finished: {}; record:\n{}",
+      "the send ends within its bound; notes: {:?}; writer finished: {}; record:\n{}",
       notes.lock().unwrap(),
       writing.is_finished(),
       std::fs::read_to_string(&checking).unwrap_or_default()
     )
   })
-  .expect("the turn is put in and ended");
+  .expect("the send is put in and ended");
 
   writing.await.unwrap();
   drop(program);
 
   assert!(
     matches!(ended, Ending::Answered { .. }),
-    "the turn answered after the call was cut: {ended:?}"
+    "the send answered after the call was cut: {ended:?}"
   );
   assert!(wrote(notes, "tool Bash started pid="), "the start line: {:?}", notes.lock().unwrap());
   assert!(wrote(notes, "still running"), "the still-running line: {:?}", notes.lock().unwrap());
   assert!(wrote(notes, "cut after"), "the cut line: {:?}", notes.lock().unwrap());
 }
 
-// A job's turn whose program waits on a call with no process of its own: the door cuts the call at its
-// own bound, puts the words into the working turn, and the model is handed the call's result and answers.
+// A job's send whose program waits on a call with no process of its own: the door cuts the call at its
+// own bound, puts the words into the working send, and the model is handed the call's result and answers.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_door_cuts_a_job_turn_s_in_process_call_and_the_model_gets_a_result() {
+async fn the_door_cuts_a_job_send_s_in_process_call_and_the_model_gets_a_result() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let config = home.path().join("config");
@@ -1207,7 +1207,7 @@ async fn the_door_cuts_a_job_turn_s_in_process_call_and_the_model_gets_a_result(
   // The program has no child of its own, so the call it makes owns no process.
   let program = Program::spawn_args(&["bash", "-c", "while :; do :; done", "--session-id", session]);
 
-  let turn = Turn {
+  let send = ResidentRun {
     name: "job-42".into(),
     title: "the work".into(),
     seat: Seat::Own(herdr::Herdr::there(herdr_model.socket.clone()), None),
@@ -1303,7 +1303,7 @@ async fn the_door_cuts_a_job_turn_s_in_process_call_and_the_model_gets_a_result(
       ] } })],
     );
 
-    // The call has no process to signal, so the door cuts it by putting words into the turn.
+    // The call has no process to signal, so the door cuts it by putting words into the send.
     let mut cut = false;
 
     for _ in 0..600 {
@@ -1316,7 +1316,7 @@ async fn the_door_cuts_a_job_turn_s_in_process_call_and_the_model_gets_a_result(
       tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    assert!(cut, "the door put the cut's words into the working turn");
+    assert!(cut, "the door put the cut's words into the working send");
 
     // The program ends the waiting call on them and hands the model its result.
     append(
@@ -1326,7 +1326,7 @@ async fn the_door_cuts_a_job_turn_s_in_process_call_and_the_model_gets_a_result(
           { "type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": "cut" }
         ] } }),
         answer("the call was cut and the work went on"),
-        turn_end(),
+        send_end(),
       ],
     );
     herdr_for_writer.agent_status(&pane, "idle");
@@ -1336,18 +1336,18 @@ async fn the_door_cuts_a_job_turn_s_in_process_call_and_the_model_gets_a_result(
   let ended = tokio::time::timeout(Duration::from_secs(20), async {
     let mut watch = watch;
 
-    agency_server::door::turn::put(&ground, &turn, &mut watch).await
+    agency_server::door::resident::put(&ground, &send, &mut watch).await
   })
   .await
   .unwrap_or_else(|_| {
     panic!(
-      "the turn ends within its bound; notes: {:?}; writer finished: {}; record:\n{}",
+      "the send ends within its bound; notes: {:?}; writer finished: {}; record:\n{}",
       notes.lock().unwrap(),
       writing.is_finished(),
       std::fs::read_to_string(&checking).unwrap_or_default()
     )
   })
-  .expect("the turn is put in and ended");
+  .expect("the send is put in and ended");
 
   writing.await.unwrap();
   drop(program);
@@ -1371,7 +1371,7 @@ async fn the_door_cuts_a_job_turn_s_in_process_call_and_the_model_gets_a_result(
 
 // A program of the test's own whose background shells each write to the output file of the task named, under a
 // `tasks` folder as the program writes its tasks' output, beside a child of its own that is no task's.
-// A job's turn watched for its stall as a job's runner watches it, its stall span shortened so the test waits
+// A job's send watched for its stall as a job's runner watches it, its stall span shortened so the test waits
 // no real minutes: the changes the door hands over are kept.
 #[derive(Clone)]
 struct Stalls {
@@ -1404,10 +1404,10 @@ impl Watch for Stalls {
   }
 }
 
-// One job's turn put in through the door: where it `stands_still`, its program makes a call blocked on a pipe
+// One job's send put in through the door: where it `stands_still`, its program makes a call blocked on a pipe
 // and answers only once the door has told the stall; else it keeps making calls answered at once, each unlike
 // the last, for several stall spans. Answers the changes the door handed over.
-async fn stall_turn(stands_still: bool) -> Vec<StallChange> {
+async fn stall_send(stands_still: bool) -> Vec<StallChange> {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let config = home.path().join("config");
@@ -1443,7 +1443,7 @@ async fn stall_turn(stands_still: bool) -> Vec<StallChange> {
   let watch = Stalls {
     notes: Arc::new(Mutex::new(Vec::new())),
     changes: Arc::new(Mutex::new(Vec::new())),
-    // No call is cut and none asked about, so the stall alone is what the turn can show.
+    // No call is cut and none asked about, so the stall alone is what the send can show.
     clock: ToolClock {
       min_ms: 200,
       stall_ms: 600_000,
@@ -1454,7 +1454,7 @@ async fn stall_turn(stands_still: bool) -> Vec<StallChange> {
   };
   let changes = watch.changes.clone();
 
-  let turn = Turn {
+  let send = ResidentRun {
     name: "job-41".into(),
     title: "the work".into(),
     seat: Seat::Own(herdr::Herdr::there(herdr_model.socket.clone()), None),
@@ -1565,7 +1565,7 @@ async fn stall_turn(stands_still: bool) -> Vec<StallChange> {
     }
 
     tokio::time::sleep(Duration::from_millis(200)).await;
-    append(&record_for_writer, &[answer("the work is done"), turn_end()]);
+    append(&record_for_writer, &[answer("the work is done"), send_end()]);
     herdr_for_writer.agent_status(&pane, "idle");
   });
 
@@ -1573,23 +1573,23 @@ async fn stall_turn(stands_still: bool) -> Vec<StallChange> {
   let ended = tokio::time::timeout(Duration::from_secs(30), async {
     let mut watch = watch;
 
-    agency_server::door::turn::put(&ground, &turn, &mut watch).await
+    agency_server::door::resident::put(&ground, &send, &mut watch).await
   })
   .await
-  .unwrap_or_else(|_| panic!("the turn ends within its bound; notes: {:?}", notes.lock().unwrap()))
-  .expect("the turn is put in and ended");
+  .unwrap_or_else(|_| panic!("the send ends within its bound; notes: {:?}", notes.lock().unwrap()))
+  .expect("the send is put in and ended");
 
   writing.await.unwrap();
   drop(program);
 
-  assert!(matches!(ended, Ending::Answered { .. }), "the turn answered: {ended:?}");
+  assert!(matches!(ended, Ending::Answered { .. }), "the send answered: {ended:?}");
 
   changes.lock().unwrap().clone()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_door_tells_a_job_turn_standing_still_once_and_its_move_after_it() {
-  let changes = stall_turn(true).await;
+async fn the_door_tells_a_job_send_standing_still_once_and_its_move_after_it() {
+  let changes = stall_send(true).await;
 
   assert_eq!(changes.len(), 2, "one stall and one move, however long it stood: {changes:?}");
 
@@ -1604,12 +1604,12 @@ async fn the_door_tells_a_job_turn_standing_still_once_and_its_move_after_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_door_tells_nothing_of_a_job_turn_that_keeps_working() {
-  let changes = stall_turn(false).await;
+async fn the_door_tells_nothing_of_a_job_send_that_keeps_working() {
+  let changes = stall_send(false).await;
 
   assert!(
     changes.is_empty(),
-    "a turn making new calls for five stall spans is not told: {changes:?}"
+    "a send making new calls for five stall spans is not told: {changes:?}"
   );
 }
 
@@ -1770,7 +1770,7 @@ async fn a_stop_ends_the_named_background_shells_and_nothing_else() {
   );
 }
 
-// A round's commands read at rest, held to the same clock as a call the turn works (docs/agent-control.md,
+// A round's commands read at rest, held to the same clock as a call the send works (docs/agent-control.md,
 // 「A command the round rests on is held to the same clock」). The window and the span are the test's own, so a
 // second or two of the machine's clock carries a whole rule.
 fn resting_clock(window_ms: i64) -> ToolClock {
@@ -2261,7 +2261,7 @@ fn answered_with(id: &str, at: i64, is_error: bool, text: &str) -> Value {
   })
 }
 
-/// A shell command of the turn that came to its end is handed over with its whole command line, whether its
+/// A shell command of the send that came to its end is handed over with its whole command line, whether its
 /// program counted it an error and what its runner counted in its answer, for the job's record of its checks.
 #[tokio::test]
 async fn a_shell_command_that_ended_is_handed_over_with_its_outcome_and_the_runners_counts() {

@@ -1,10 +1,10 @@
 //! A job woken to take up the notice of its background work, and one whose session was ended for writing
 //! nothing after such a wake, told to its item's orderer (docs/agent-control.md, 「What a round owes, read off
 //! the record」): one instruction, naming the job, its item, how long it rested and what its record counted,
-//! with the second telling standing in the first's place; withdrawn once the turn ends.
+//! with the second telling standing in the first's place; withdrawn once the send ends.
 
 use agency_jobs::job_wake::{Telling, tell, withdraw};
-use agency_server::door::turn::RoundStanding;
+use agency_server::door::resident::RoundStanding;
 use agency_server::job_listener;
 use agency_server::job_listener::Moment;
 use serde_json::json;
@@ -18,7 +18,7 @@ use crate::support::wording::assert_no_instruction;
 fn stood(minutes: u64) -> RoundStanding {
   RoundStanding {
     waited: minutes * 60,
-    turns_owed: 2,
+    sends_owed: 2,
     queued: 1,
   }
 }
@@ -45,7 +45,7 @@ async fn a_job_woken_to_take_its_notice_up_is_told_with_what_its_record_counted(
 
   assert_eq!(
     order,
-    "Job#51 woken after 30m on a background notice no turn took: turns owed 2, queued 1"
+    "Job#51 woken after 30m on a background notice no send took: sends owed 2, queued 1"
   );
   assert_no_instruction(order);
 
@@ -79,10 +79,10 @@ async fn a_job_with_no_item_is_woken_in_telling_nobody() {
   assert!(peers.lock().unwrap().instructed().is_empty());
 }
 
-// A job's turn's wake as its watch hands it over: the job's row read from the store, its wake told to the
-// item's orderer, and the notice let go as the turn ends.
+// A job's send's wake as its watch hands it over: the job's row read from the store, its wake told to the
+// item's orderer, and the notice let go as the send ends.
 #[tokio::test]
-async fn a_job_s_turn_watch_reads_its_job_tells_its_wake_and_lets_it_go_as_the_turn_ends() {
+async fn a_job_s_send_watch_reads_its_job_tells_its_wake_and_lets_it_go_as_the_send_ends() {
   let scratch = Scratch::new().await;
   let (peers, vars) = stand().await;
 

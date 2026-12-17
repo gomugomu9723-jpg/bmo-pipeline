@@ -59,7 +59,7 @@ async fn a_notice_the_receiver_could_not_take_stays_owed_and_is_told_once_it_ans
 }
 
 #[tokio::test]
-async fn a_notice_told_once_that_the_receiver_let_go_with_no_turn_is_told_again_up_to_its_most() {
+async fn a_notice_told_once_that_the_receiver_let_go_with_no_send_is_told_again_up_to_its_most() {
   let scratch = Scratch::new().await;
   let db = scratch.db();
   let (peers, vars) = stand().await;
@@ -156,7 +156,7 @@ async fn a_review_s_check_stays_owed_only_while_its_job_stands_under_review_with
 
   let owed: Vec<String> = owed(db, "job-review:").await.unwrap().into_keys().collect();
 
-  assert_eq!(owed, ["11"], "the check of a job whose turn runs again is let go");
+  assert_eq!(owed, ["11"], "the check of a job whose send runs again is let go");
 }
 
 #[tokio::test]

@@ -58,7 +58,7 @@ pub struct Held {
   pub replies: BTreeMap<i64, Vec<Value>>,
   /// The calls, as `<method> <path>`, that land but whose answer is lost: answered 503 after they are made.
   pub lost: BTreeSet<String>,
-  /// The instructions the receiver let go with no turn carrying them, answered 404 to a read of their state;
+  /// The instructions the receiver let go with no send carrying them, answered 404 to a read of their state;
   /// every other is answered delivered.
   pub dropped: BTreeSet<i64>,
   /// Each account's private room as the receiver keeps it; an account with none here is answered 404

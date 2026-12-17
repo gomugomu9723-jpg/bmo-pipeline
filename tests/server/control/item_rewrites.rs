@@ -31,10 +31,10 @@ fn piece(number: i64, said: &str) -> ConversationPiece {
   }
 }
 
-/// The instruction's own words and the pieces this turn added go in one body, and the actor is the supervisor the
-/// turn was carried by — never a name the model wrote; a field left out is written nowhere, so it stands.
+/// The instruction's own words and the pieces this send added go in one body, and the actor is the supervisor the
+/// send was carried by — never a name the model wrote; a field left out is written nowhere, so it stands.
 #[test]
-fn its_words_and_its_turn_s_messages_are_one_save_and_what_it_leaves_out_stands() {
+fn its_words_and_its_send_s_messages_are_one_save_and_what_it_leaves_out_stands() {
   let given = ask(&[
     ("goal", "The console shows the three first."),
     ("background", "It shows them at a phone's width."),

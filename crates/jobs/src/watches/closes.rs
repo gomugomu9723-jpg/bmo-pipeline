@@ -124,7 +124,7 @@ pub fn move_of(repository: Option<&str>, phase: Option<&str>, commit: Option<&st
 
 /// Permits each of `permitted` — a repository and the commit the review passed — on `item`, under the supervisors'
 /// own caller, which is the only caller the job service lets open a merge (docs/job-review.md, 「The close's
-/// turn」). The entries stand in the order given, which is the order the change goes live.
+/// send」). The entries stand in the order given, which is the order the change goes live.
 pub async fn permitted(
   supervisor: &JobService,
   item: i64,

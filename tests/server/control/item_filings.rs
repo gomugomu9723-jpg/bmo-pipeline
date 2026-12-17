@@ -3,7 +3,7 @@
 //! owner's own word, so it opens at once; `ordered-by` stamped with the filing supervisor, any such label the
 //! call names let go, and the repository it names written as its `assigneeName`, where a launch reads it.
 
-use agency_jobs::control::item_filings::{item_of, refuse_brief, turn_words};
+use agency_jobs::control::item_filings::{asked_words, item_of, refuse_brief};
 use agency_server::hooks::{Remote, register_remote};
 use agency_server::mcp::tools;
 use agency_server::openapi::openapi;
@@ -420,7 +420,7 @@ async fn the_messages_the_call_names_are_copied_in_the_order_they_were_said() {
   .await;
   let ask = ask(&[]);
 
-  let (pieces, refused) = turn_words(&vars, &ask.conversation, Some(-7), &[23, 21, 22]).await;
+  let (pieces, refused) = asked_words(&vars, &ask.conversation, Some(-7), &[23, 21, 22]).await;
 
   assert_eq!(refused, None, "every message answered");
   assert_eq!(
@@ -438,7 +438,7 @@ async fn words_that_came_to_be_read_are_the_caller_s_own_and_nothing_else_is_ask
     ..ask(&[])
   };
 
-  let (pieces, refused) = turn_words(&vars, &named.conversation, Some(-7), &[21]).await;
+  let (pieces, refused) = asked_words(&vars, &named.conversation, Some(-7), &[21]).await;
 
   assert_eq!(pieces, named.conversation, "what the caller named stands as it gave them");
   assert_eq!(refused, None);
@@ -450,7 +450,7 @@ async fn a_call_naming_no_messages_writes_no_words_and_says_nothing() {
   let (vars, asked) = receiver(vec![]).await;
   let ask = ask(&[]);
 
-  let (pieces, refused) = turn_words(&vars, &ask.conversation, Some(-7), &[]).await;
+  let (pieces, refused) = asked_words(&vars, &ask.conversation, Some(-7), &[]).await;
 
   assert!(pieces.is_empty() && refused.is_none(), "{pieces:?} {refused:?}");
   assert!(asked.lock().unwrap().is_empty(), "nothing to read, so nothing asked");
@@ -461,7 +461,7 @@ async fn a_call_naming_no_messages_writes_no_words_and_says_nothing() {
 #[tokio::test]
 async fn words_that_cannot_be_read_are_said_and_the_filing_goes_on() {
   let ask = ask(&[]);
-  let (pieces, refused) = turn_words(&BTreeMap::new(), &ask.conversation, Some(-7), &[21]).await;
+  let (pieces, refused) = asked_words(&BTreeMap::new(), &ask.conversation, Some(-7), &[21]).await;
 
   assert!(pieces.is_empty(), "{pieces:?}");
   let said = refused.expect("no receiver is named");
@@ -469,7 +469,7 @@ async fn words_that_cannot_be_read_are_said_and_the_filing_goes_on() {
   assert!(said.contains("BMO_RECEIVER_URL"), "{said}");
 
   let (vars, _) = receiver(vec![]).await;
-  let (pieces, refused) = turn_words(&vars, &ask.conversation, Some(-7), &[404]).await;
+  let (pieces, refused) = asked_words(&vars, &ask.conversation, Some(-7), &[404]).await;
 
   assert!(pieces.is_empty(), "{pieces:?}");
   assert_eq!(refused, None, "a message the room does not hold is no reading that failed");

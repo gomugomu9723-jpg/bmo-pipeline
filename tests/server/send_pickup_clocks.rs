@@ -1,7 +1,7 @@
-//! A turn picked up after agency's restart held to the door's clocks (docs/sessions.md, 「A restart hands
+//! A send picked up after agency's restart held to the door's clocks (docs/sessions.md, 「A restart hands
 //! the session over」, docs/agent-control.md, 「A run's tool calls are held to a clock」): a blocked call is
-//! cut from the resumed record and its lines kept as a live turn's are, a role session's and a supervisor's
-//! turn are held to the call clock as a job's is, and a job's turn past its bound is marked stopped, cut,
+//! cut from the resumed record and its lines kept as a live send's are, a role session's and a supervisor's
+//! send are held to the call clock as a job's is, and a job's send past its bound is marked stopped, cut,
 //! and its item's lease given back with its assignment let go.
 
 use std::collections::HashMap;
@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use agency_jobs::control::work::job_turn_ended;
+use agency_jobs::control::work::job_send_ended;
 use agency_jobs::job_end::keeps_lease;
 use agency_server::Service;
 use agency_server::config::Config;
@@ -21,8 +21,8 @@ use agency_server::now_ms;
 use agency_server::places::Ground;
 use agency_server::queue::stops::job_stop_reason;
 use agency_server::run_log::{RunLog, Target};
-use agency_server::turn_pickup::{InFlight, holds_call_clock, over_bound, watch_tools};
-use agent_session::TurnEnd;
+use agency_server::run_pickup::{InFlight, holds_call_clock, over_bound, watch_tools};
+use agent_session::SendEnd;
 use harness_providers::Machine;
 use policy::tool_clock::TOOL_CLOCK;
 use serde_json::{Value, json};
@@ -148,16 +148,15 @@ fn ground(scratch: &Scratch, home: &Path) -> Ground {
 }
 
 #[tokio::test]
-async fn a_resumed_turn_s_blocked_call_is_cut_and_its_lines_are_kept() {
+async fn a_resumed_send_s_blocked_call_is_cut_and_its_lines_are_kept() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = ground(&scratch, home.path());
   let program = Program::spawn(BLOCKED);
   let began = now_ms();
   let mut records = vec![used("t1", "cat", began)];
-  let turn = InFlight {
+  let send = InFlight {
     session: "session-41".into(),
-    turn: 1,
     run: "job-41".into(),
     key: None,
     agent: "worker".into(),
@@ -182,7 +181,7 @@ async fn a_resumed_turn_s_blocked_call_is_cut_and_its_lines_are_kept() {
     let now = began + step * 100;
 
     said.extend(
-      watch_tools(&ground, &turn, &records, Some(program.pid), &mut watch, None, &mut log, now).await,
+      watch_tools(&ground, &send, &records, Some(program.pid), &mut watch, None, &mut log, now).await,
     );
 
     if said.iter().any(|line| line.contains("cut after")) {
@@ -194,7 +193,7 @@ async fn a_resumed_turn_s_blocked_call_is_cut_and_its_lines_are_kept() {
     tokio::time::sleep(Duration::from_millis(100)).await;
   }
 
-  let cut = cut.unwrap_or_else(|| panic!("the resumed turn's blocked call was cut: {said:?}"));
+  let cut = cut.unwrap_or_else(|| panic!("the resumed send's blocked call was cut: {said:?}"));
 
   assert!(cut - began <= 4_000, "the cut is bounded: {}ms", cut - began);
 
@@ -213,7 +212,7 @@ async fn a_resumed_turn_s_blocked_call_is_cut_and_its_lines_are_kept() {
   // The program's tool answers the model with the failed result, and its end is read from the record.
   records.push(answered("t1", began + 2_000));
   said.extend(
-    watch_tools(&ground, &turn, &records, Some(program.pid), &mut watch, None, &mut log, began + 2_000)
+    watch_tools(&ground, &send, &records, Some(program.pid), &mut watch, None, &mut log, began + 2_000)
       .await,
   );
 
@@ -244,11 +243,10 @@ async fn a_resumed_turn_s_blocked_call_is_cut_and_its_lines_are_kept() {
   );
 }
 
-// A turn picked up as it was carried: a session's id, its run and the job it holds.
+// A send picked up as it was carried: a session's id, its run and the job it holds.
 fn carried(session: String, run: &str, job: Option<i64>) -> InFlight {
   InFlight {
     session,
-    turn: 1,
     run: run.into(),
     key: None,
     agent: "doer".into(),
@@ -261,7 +259,7 @@ fn carried(session: String, run: &str, job: Option<i64>) -> InFlight {
 }
 
 #[test]
-fn a_resumed_role_session_s_and_supervisor_s_turn_are_held_to_the_call_clock_as_a_job_s_is() {
+fn a_resumed_role_session_s_and_supervisor_s_send_are_held_to_the_call_clock_as_a_job_s_is() {
   let role = carried(apart_id("doer", 7).0, "role-doer-1", None);
   let job = carried(apart_id("worker", 8).0, "job-41", Some(41));
   let round = carried("bmo@5".into(), "round-5", None);
@@ -269,7 +267,7 @@ fn a_resumed_role_session_s_and_supervisor_s_turn_are_held_to_the_call_clock_as_
   let conversation = carried(conversation_id("gatekeeper", 9).0, "talk-9", None);
 
   assert!(holds_call_clock(&role), "a role's run is held to the call clock with no job");
-  assert!(holds_call_clock(&job), "a job's turn is held to it as before");
+  assert!(holds_call_clock(&job), "a job's send is held to it as before");
   assert!(holds_call_clock(&round), "a supervisor's round in a room's session is held to it");
   assert!(holds_call_clock(&across_rooms), "and in its one session across rooms");
   assert!(!holds_call_clock(&conversation), "a conversation a caller opened is not");
@@ -307,9 +305,8 @@ async fn a_resumed_job_past_its_bound_ends_stopped_and_its_item_is_released() {
     )
     .await;
 
-  let turn = InFlight {
+  let send = InFlight {
     session: "session-41".into(),
-    turn: 1,
     run: "job-41".into(),
     key: None,
     agent: "worker".into(),
@@ -320,12 +317,12 @@ async fn a_resumed_job_past_its_bound_ends_stopped_and_its_item_is_released() {
     started_at: began,
   };
 
-  let why = over_bound(&ground, &turn, now).await.expect("the turn is past its bound");
+  let why = over_bound(&ground, &send, now).await.expect("the send is past its bound");
 
   assert!(why.contains("240-minute"), "the reason names the bound: {why}");
   assert_eq!(job_stop_reason(scratch.db(), 41).await.unwrap().as_deref(), Some(why.as_str()));
 
-  job_turn_ended(&ground, 41, TurnEnd::failed("job-41", why.clone(), None)).await;
+  job_send_ended(&ground, 41, SendEnd::failed("job-41", why.clone(), None)).await;
 
   let job = store::one(
     scratch.db(),
@@ -357,7 +354,7 @@ fn answer(at: i64, words: &str) -> Value {
   })
 }
 
-fn turn_end(at: i64) -> Value {
+fn send_end(at: i64) -> Value {
   json!({ "type": "system", "subtype": "turn_duration", "timestamp": stamp(at) })
 }
 
@@ -392,12 +389,12 @@ async fn logged(scratch: &Scratch, needle: &str) -> bool {
   all_logged(scratch).await.iter().any(|text| text.contains(needle))
 }
 
-// The whole pickup path: a kept turn found going, attached to, its blocked call cut from the record its
+// The whole pickup path: a kept send found going, attached to, its blocked call cut from the record its
 // program writes, the failed result and answer read, and its end handed back.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_resumed_through_the_pickup_is_cut_and_handed_back() {
+async fn a_send_resumed_through_the_pickup_is_cut_and_handed_back() {
   use agency_server::lines::place::Place;
-  use agency_server::turn_pickup::waited;
+  use agency_server::run_pickup::waited;
   use agent_host::identity::ProcessIdentity;
 
   let scratch = Scratch::new().await;
@@ -457,9 +454,8 @@ async fn a_turn_resumed_through_the_pickup_is_cut_and_handed_back() {
     )
     .await;
 
-  let turn = InFlight {
+  let send = InFlight {
     session: "session-41".into(),
-    turn: 1,
     run: "job-41".into(),
     key: None,
     agent: "worker".into(),
@@ -476,12 +472,12 @@ async fn a_turn_resumed_through_the_pickup_is_cut_and_handed_back() {
 
   let waiting = {
     let ground = ground.clone();
-    let turn = turn.clone();
+    let send = send.clone();
 
     tokio::spawn(async move {
       let place = Place::of(&data, "worker");
 
-      waited(&ground, &place, None, None, &turn, clock()).await;
+      waited(&ground, &place, None, None, &send, clock()).await;
     })
   };
 
@@ -497,9 +493,9 @@ async fn a_turn_resumed_through_the_pickup_is_cut_and_handed_back() {
     tokio::time::sleep(Duration::from_millis(50)).await;
   }
 
-  assert!(cut, "the resumed turn's blocked call is cut; log: {:?}", all_logged(&scratch).await);
+  assert!(cut, "the resumed send's blocked call is cut; log: {:?}", all_logged(&scratch).await);
 
-  // The program's tool answers the model with the failed result, the model answers, and its turn ends.
+  // The program's tool answers the model with the failed result, the model answers, and its send ends.
   {
     let mut file = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
     let at = now_ms();
@@ -507,7 +503,7 @@ async fn a_turn_resumed_through_the_pickup_is_cut_and_handed_back() {
     for line in [
       answered("t1", at),
       answer(at + 1, "the call was cut and the work went on"),
-      turn_end(at + 2),
+      send_end(at + 2),
     ] {
       writeln!(file, "{line}").unwrap();
     }
@@ -520,7 +516,7 @@ async fn a_turn_resumed_through_the_pickup_is_cut_and_handed_back() {
 
   tokio::time::timeout(Duration::from_secs(20), waiting)
     .await
-    .expect("the picked-up turn's end is handed back")
+    .expect("the picked-up send's end is handed back")
     .unwrap();
 
   assert!(logged(&scratch, "cut after").await, "the run log keeps the cut");
@@ -537,13 +533,13 @@ async fn a_turn_resumed_through_the_pickup_is_cut_and_handed_back() {
   assert_eq!(job.try_get::<String>("", "state").unwrap(), "reviewing");
 }
 
-// A picked-up turn of a room or of a role, its program blocked on a call with no process of its own, carried
+// A picked-up send of a room or of a role, its program blocked on a call with no process of its own, carried
 // through the pickup with a herdr of the test's own taking the words put into the pane; answers every prompt
-// put in once the first has, and the words offered to the turn from outside as they were typed.
+// put in once the first has, and the words offered to the send from outside as they were typed.
 async fn words_put_into(run: &str, chat_id: Option<i64>, offered: &str) -> Vec<String> {
   use agency_server::door::aside;
   use agency_server::lines::place::Place;
-  use agency_server::turn_pickup::waited;
+  use agency_server::run_pickup::waited;
   use agent_host::identity::ProcessIdentity;
 
   let scratch = Scratch::new().await;
@@ -595,9 +591,8 @@ async fn words_put_into(run: &str, chat_id: Option<i64>, offered: &str) -> Vec<S
   }
   herdr.agent_status(&pane, "working");
 
-  let turn = InFlight {
+  let send = InFlight {
     session: "bmo@5".into(),
-    turn: 1,
     run: run.into(),
     key: None,
     agent: "agent-a".into(),
@@ -607,20 +602,20 @@ async fn words_put_into(run: &str, chat_id: Option<i64>, offered: &str) -> Vec<S
     seat: None,
     started_at: began,
   };
-  // The turn's own clock, with its bounds short for the test and the words it carries as it carries them.
+  // The send's own clock, with its bounds short for the test and the words it carries as it carries them.
   let clock = ToolClock {
-    in_process_cut: turn.clock().in_process_cut,
+    in_process_cut: send.clock().in_process_cut,
     ..clock()
   };
   let waiting = {
     let ground = ground.clone();
-    let turn = turn.clone();
+    let send = send.clone();
     let data = data.clone();
 
     tokio::spawn(async move {
       let place = Place::of(&data, "worker");
 
-      waited(&ground, &place, None, None, &turn, clock).await;
+      waited(&ground, &place, None, None, &send, clock).await;
     })
   };
 
@@ -645,11 +640,11 @@ async fn words_put_into(run: &str, chat_id: Option<i64>, offered: &str) -> Vec<S
   herdr.prompts().into_iter().map(|(_, words)| words).collect()
 }
 
-// A room's turn picked up is told what the clock cut as one line of the chat page's grammar, with its moment, and
-// the words offered to it from outside go in as their speaker composed them; a role's turn keeps the clock's
+// A room's send picked up is told what the clock cut as one line of the chat page's grammar, with its moment, and
+// the words offered to it from outside go in as their speaker composed them; a role's send keeps the clock's
 // sentence, and no line carries a lead or a marker. The two go in as the look that can take each comes.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_room_s_picked_up_turn_is_told_the_cut_as_one_tagged_line() {
+async fn a_room_s_picked_up_send_is_told_the_cut_as_one_tagged_line() {
   let room_line = "[chat:5][user:7][message:9][time:12-11 16:09]: look at this";
   let typed = words_put_into("round-5", Some(5), room_line).await;
 
@@ -662,8 +657,8 @@ async fn a_room_s_picked_up_turn_is_told_the_cut_as_one_tagged_line() {
   let cut = typed.iter().find(|words| *words != room_line).unwrap();
 
   assert!(
-    cut.starts_with("[session][whisper][time:") && cut.contains("]: call cut: "),
-    "the cut is one whispered session line: {cut}"
+    cut.starts_with("[session][time:") && cut.contains("]: call cut: "),
+    "the cut is one session line: {cut}"
   );
   assert!(!cut.contains('\n'), "{cut}");
   assert!(!cut.contains("<<"), "{cut}");
@@ -671,7 +666,7 @@ async fn a_room_s_picked_up_turn_is_told_the_cut_as_one_tagged_line() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_role_s_picked_up_turn_keeps_the_clock_s_sentence() {
+async fn a_role_s_picked_up_send_keeps_the_clock_s_sentence() {
   let typed = words_put_into("role-5", None, "words said to the role").await;
 
   assert_eq!(typed.len(), 2, "{typed:?}");
@@ -683,7 +678,7 @@ async fn a_role_s_picked_up_turn_keeps_the_clock_s_sentence() {
 }
 
 #[test]
-fn a_picked_up_turn_is_a_chat_s_where_it_is_carried_for_a_room_and_no_job() {
+fn a_picked_up_send_is_a_chat_s_where_it_is_carried_for_a_room_and_no_job() {
   let room = carried("bmo@5".into(), "round-5", None);
   let room = InFlight {
     chat_id: Some(5),
@@ -698,7 +693,7 @@ fn a_picked_up_turn_is_a_chat_s_where_it_is_carried_for_a_room_and_no_job() {
   assert!(room.on_chat() && !job.on_chat() && !role.on_chat());
   assert_eq!(room.clock().in_process_cut, TOOL_CLOCK.chat.in_process_cut);
   assert_eq!(role.clock().in_process_cut, TOOL_CLOCK.call.in_process_cut);
-  assert!(room.wrapped("x").starts_with("[session][whisper][time:") && room.wrapped("x").ends_with("]: x"));
+  assert!(room.wrapped("x").starts_with("[session][time:") && room.wrapped("x").ends_with("]: x"));
   assert_eq!(role.wrapped("x"), "x");
   assert_eq!(job.spoken("job words", "chat words"), "job words");
   assert!(room.spoken("job words", "chat words").ends_with("]: chat words"));

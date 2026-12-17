@@ -1,6 +1,6 @@
-//! A job's turn that makes no progress, told to its item's orderer (docs/agent-control.md, 「A run's tool calls
-//! are held to a clock」, a job's turn that makes no progress): the turn's call clock says when it stalled and when
-//! it moved again, and this owes the notice `job-stalled` in agency's outbox, kept until the turn moves or ends.
+//! A job's send that makes no progress, told to its item's orderer (docs/agent-control.md, 「A run's tool calls
+//! are held to a clock」, a job's send that makes no progress): the send's call clock says when it stalled and when
+//! it moved again, and this owes the notice `job-stalled` in agency's outbox, kept until the send moves or ends.
 //! The row is the stall's mark, so a stall the outbox already owes for the item is not owed twice.
 
 use std::collections::BTreeMap;
@@ -50,7 +50,7 @@ pub fn stalled(member: &Value, stall: &Stalled, orderer: &Orderer) -> Value {
   )
 }
 
-// One thing a stalled turn waits on, as its notice says it: a call the turn works, told by its tool, and a command
+// One thing a stalled send waits on, as its notice says it: a call the send works, told by its tool, and a command
 // its round rests on, told by how long it has run and by the log its output really reaches. The file a program
 // keeps for a background task holds what its wrapper echoed and not the run's answers, so a resting command is told
 // by its own log: its path, when it last grew and what the runner counted, which is what its reader has to look at

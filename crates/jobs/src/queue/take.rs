@@ -57,7 +57,7 @@ pub const START: &str = "start";
 /// The answer that leaves the item waiting.
 pub const WAIT: &str = "wait";
 /// The kind prefix an ask's notice is owed under, `<seat>` after it: one notice a seat's own, which its asks take
-/// turns standing in.
+/// sends standing in.
 pub const ASK_OWED: &str = "queue-ask:";
 /// The kind prefix of the notice that an answer could not be taken, `<item>@<seat>` after it: it names the item the
 /// answer was for, and stands apart from the seat's own ask notice, which the next ask takes up again.
@@ -400,7 +400,7 @@ impl Ask {
   }
 
   /// The kind its notice stands under in the orderer's room: the seat's own, so the asks one seat puts in turn are
-  /// one notice there — an ask that comes while the notice of the seat's earlier ask has still to reach a turn
+  /// one notice there — an ask that comes while the notice of the seat's earlier ask has still to reach a send
   /// takes that notice's place instead of adding one (docs/agent-control.md, 「The ask is told once and replaced,
   /// never added to」).
   pub fn notice_kind(&self, room: Option<i64>) -> String {
@@ -1504,7 +1504,7 @@ fn waiting_said(item: &Open) -> String {
 async fn running_jobs(db: &DatabaseConnection, repository: &str, item: i64) -> Result<String, String> {
   let rows = crate::job_rows::live_beside(db, item).await.map_err(|why| why.detail)?;
   let of = checkout_repositories(db).await?;
-  let turn_waits = agency::waits_told().await;
+  let run_waits = agency::waits_told().await;
   let lines: Vec<String> = rows
     .iter()
     .filter_map(|row| {
@@ -1517,14 +1517,14 @@ async fn running_jobs(db: &DatabaseConnection, repository: &str, item: i64) -> R
       // A seat asks for a job of its own only while the one it holds waits on something of its own. What it
       // waits on is said with it, so an ask never reads as a seat with nothing going on
       // (docs/agent-control.md, 「When an agent is idle with a job of its own resting」).
-      let holding = row.try_get::<bool>("", "machine_turn").unwrap_or(false).then(|| {
+      let holding = row.try_get::<bool>("", "resting").unwrap_or(false).then(|| {
         row
           .try_get::<Option<String>>("", "run_name")
           .ok()
           .flatten()
           .as_deref()
-          .and_then(|run| turn_waits.holding(run))
-          .unwrap_or(agency_server::turn_waits::HOLDING_MARKED)
+          .and_then(|run| run_waits.holding(run))
+          .unwrap_or(agency_server::run_waits::HOLDING_MARKED)
       });
       let mut marks: Vec<(&str, String)> = vec![
         ("job", row.try_get::<i64>("", "id").ok()?.to_string()),
@@ -2418,7 +2418,7 @@ pub fn job_item(item: &Value, seat: &str) -> Value {
 
 /// The ask the supervisor has let stand is put to the same supervisor again, in the one notice the room already
 /// holds: the question's due time is the job service's clock, and the notice is replaced on the take's own span,
-/// so a supervisor inside one long turn is told once and not every minute. True where the question was an ask, so
+/// so a supervisor inside one long send is told once and not every minute. True where the question was an ask, so
 /// the caller owes no notice of its own (docs/agent-control.md, 「The ask is put again」).
 pub async fn retold_now(
   db: &DatabaseConnection,

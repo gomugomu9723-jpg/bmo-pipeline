@@ -1,13 +1,13 @@
 //! What a killed agency process left in flight, read by the next process started on the same store and data
 //! root (docs/sessions.md, 「A restart hands the session over」; 「Session replacement」). A server is started and
-//! killed, and what such a process leaves is put in place as it would have left it: each turn kept under its run,
-//! the execution its run opened in a pane of its own, the turn's liveness row naming a program that still
-//! stands, the session's transcript, the job a turn carried, and a room's handover owed. The next server reads
+//! killed, and what such a process leaves is put in place as it would have left it: each send kept under its run,
+//! the execution its run opened in a pane of its own, the send's liveness row naming a program that still
+//! stands, the session's transcript, the job a send carried, and a room's handover owed. The next server reads
 //! them as it starts, before its routes stand:
-//! - a turn whose program never took its words is lost: a research run's is ended failed and its execution
+//! - a send whose program never took its words is lost: a research run's is ended failed and its execution
 //!   closed, and a job's is let go and its job launched again from the words it keeps, never reaped;
-//! - a turn no job holds that its program took and is still working on is attached to, and cut at the bound of
-//!   an adopted turn, since its caller went away with the killed process;
+//! - a send no job holds that its program took and is still working on is attached to, and cut at the bound of
+//!   an adopted send, since its caller went away with the killed process;
 //! - a room's handover owed on a session the room no longer holds is read back and let go.
 
 use std::time::Duration;
@@ -17,8 +17,8 @@ use serde_json::json;
 
 use agency_jobs::control::work::{REAPED, RESUMED};
 use agency_server::now_ms;
-use agency_server::supervisor_turn::replacement::{RoomOwed, owe_room, room_owed};
-use agency_server::turn_pickup::{InFlight, keep, kept};
+use agency_server::run_pickup::{InFlight, keep, kept};
+use agency_server::supervisor_run::replacement::{RoomOwed, owe_room, room_owed};
 
 use crate::support::grounds::{OrderEntry, set_provider_order};
 use crate::support::scratch::Scratch;
@@ -26,7 +26,7 @@ use crate::support::standing;
 
 const TOKEN: &str = "secret";
 
-// A program standing for the one a pane of its own carried a turn in, taken down however the test ends.
+// A program standing for the one a pane of its own carried a send in, taken down however the test ends.
 struct Program(std::process::Child);
 
 impl Program {
@@ -57,8 +57,8 @@ fn stamp(at: i64) -> String {
   chrono::DateTime::from_timestamp_millis(at).unwrap().to_rfc3339()
 }
 
-// A turn the killed process kept in flight in a pane of its own: the execution its run opened at `began`, the
-// liveness row naming `program` and the transcript, and the turn kept under its run since `kept_since`.
+// A send the killed process kept in flight in a pane of its own: the execution its run opened at `began`, the
+// liveness row naming `program` and the transcript, and the send kept under its run since `kept_since`.
 async fn left_in_flight(
   scratch: &Scratch,
   program: &Program,
@@ -84,7 +84,7 @@ async fn left_in_flight(
     .await;
   scratch
     .run(
-      r#"INSERT INTO "turn_liveness" ("execution", "run", "line", "session", "phase", "program_pid",
+      r#"INSERT INTO "run_liveness" ("execution", "run", "line", "session", "phase", "program_pid",
            "program_birth", "records", "opened_at", "written_at")
          VALUES ($1, $2, 'worker', 's', 'working', $3, $4, $5, $6, $6)"#,
       vec![
@@ -101,7 +101,6 @@ async fn left_in_flight(
     scratch.db(),
     &InFlight {
       session: format!("{agent}@worker"),
-      turn: 1,
       run: run.to_owned(),
       key: None,
       agent: agent.to_owned(),
@@ -180,10 +179,10 @@ async fn what_a_killed_process_left_in_flight_is_ended_cut_launched_again_or_let
   let mut program = Program::stand();
   let now = now_ms();
   let began = now - 20 * 60 * 1000;
-  let bound = policy::resident_turn::RESIDENT_TURN.adopted_bound_minutes as i64 * 60_000;
+  let bound = policy::resident_run::RESIDENT_RUN.adopted_bound_minutes as i64 * 60_000;
   let long_ago = now - bound - 60_000;
 
-  // A research run's turn and a job's whose program never took their words: nothing in their transcripts.
+  // A research run's send and a job's whose program never took their words: nothing in their transcripts.
   left_in_flight(
     &scratch,
     &program,
@@ -205,13 +204,13 @@ async fn what_a_killed_process_left_in_flight_is_ended_cut_launched_again_or_let
   scratch
     .run(
       r#"INSERT INTO "jobs" ("id", "item_id", "lease_id", "holder_name", "assignment_id", "worker_name",
-           "run_name", "room_id", "state", "started_at", "prompt", "turn_words")
+           "run_name", "room_id", "state", "started_at", "prompt", "owed_words")
          VALUES (7192, 1, 0, 'harness', 0, 'worker-a', 'job-7192', 7, 'running', $1, 'apart', 'the work')"#,
       vec![began.into()],
     )
     .await;
 
-  // A research run's turn its program took and still works on, begun past the bound of an adopted turn.
+  // A research run's send its program took and still works on, begun past the bound of an adopted send.
   let working = home.path().join("research-2.jsonl");
 
   std::fs::write(
@@ -239,7 +238,7 @@ async fn what_a_killed_process_left_in_flight_is_ended_cut_launched_again_or_let
       generation: indexmap::IndexMap::new(),
       session: "s-gone".into(),
       placement: None,
-      why: agency_server::supervisor_turn::handoff::Why::Documents,
+      why: agency_server::supervisor_run::handoff::Why::Documents,
     },
   )
   .await
@@ -260,7 +259,7 @@ async fn what_a_killed_process_left_in_flight_is_ended_cut_launched_again_or_let
   );
   assert!(executions_closed(&scratch, "research-1").await);
 
-  // The job's turn no program took was let go and the job launched again from the words it keeps, so the pass
+  // The job's send no program took was let go and the job launched again from the words it keeps, so the pass
   // that ends a job left running, which ran after, did not reap it.
   assert!(!kept(scratch.db(), "job-7192").await);
   assert!(executions_closed(&scratch, "job-7192").await);
@@ -278,7 +277,7 @@ async fn what_a_killed_process_left_in_flight_is_ended_cut_launched_again_or_let
 
   assert!(!report.unwrap_or_default().contains(REAPED), "the job was not reaped: {state}");
 
-  // The turn still working is attached to and cut at the bound of an adopted turn: nobody else would end it.
+  // The send still working is attached to and cut at the bound of an adopted send: nobody else would end it.
   let mut cut = None;
 
   for _ in 0..200 {
@@ -291,11 +290,11 @@ async fn what_a_killed_process_left_in_flight_is_ended_cut_launched_again_or_let
     tokio::time::sleep(Duration::from_millis(25)).await;
   }
 
-  let cut = cut.expect("the adopted turn was ended");
+  let cut = cut.expect("the adopted send was ended");
 
   assert!(cut.contains(&format!("{}-minute bound", bound / 60_000)), "{cut}");
   assert!(!kept(scratch.db(), "research-2").await);
-  assert!(program.alive(), "the turn's program was never this process's to end");
+  assert!(program.alive(), "the send's program was never this process's to end");
 
   // The room's handover owed is read back by the next process's settle pass, which a reload of documents runs at
   // once, and let go, since the room no longer holds the session it was owed on.

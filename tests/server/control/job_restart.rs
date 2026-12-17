@@ -1,5 +1,5 @@
 //! A job across restarts of agency's own process (docs/api.md, 「assignments and jobs」): a job launched on a
-//! running server and waiting for a road, then for its agent's slot, is carried by no turn a program holds, so
+//! running server and waiting for a road, then for its agent's slot, is carried by no send a program holds, so
 //! the process is killed in the middle of each wait and another started on the same store and data root. Each
 //! new process launches the job again instead of reaping it: one waiting for a road waits for it again, and one
 //! waiting for its slot takes up the very slot request the killed one left waiting in the line, and once the
@@ -84,7 +84,7 @@ async fn requests(scratch: &Scratch, id: i64) -> Vec<(String, String)> {
   .collect()
 }
 
-// The job's slot requests once none of them is still held: the job's end is written before its turn's end
+// The job's slot requests once none of them is still held: the job's end is written before its send's end
 // gives its slot back, so a read made as the end shows may find the request not yet released.
 async fn requests_let_go(scratch: &Scratch, id: i64) -> Vec<(String, String)> {
   let mut left = requests(scratch, id).await;
@@ -258,7 +258,7 @@ async fn a_job_waiting_for_a_road_then_its_slot_is_launched_again_by_each_proces
   assert_eq!(again["report"], Value::Null, "{again}");
   assert_eq!(resumed(&scratch, id).await, 1);
 
-  // The agent takes another run meanwhile, and the login reopens: the job's turn now waits for its agent's slot.
+  // The agent takes another run meanwhile, and the login reopens: the job's send now waits for its agent's slot.
   scratch
     .run(
       r#"INSERT INTO "role_slot_requests" ("token", "request_key", "owner", "source", "role", "path", "provider",
@@ -290,16 +290,16 @@ async fn a_job_waiting_for_a_road_then_its_slot_is_launched_again_by_each_proces
   assert_eq!(left[0].1, "waiting");
 
   let words =
-    store::one(scratch.db(), r#"SELECT "turn_words" FROM "jobs" WHERE "id" = $1"#, vec![id.into()])
+    store::one(scratch.db(), r#"SELECT "owed_words" FROM "jobs" WHERE "id" = $1"#, vec![id.into()])
       .await
       .unwrap()
       .unwrap()
-      .try_get::<Option<String>>("", "turn_words")
+      .try_get::<Option<String>>("", "owed_words")
       .unwrap();
 
   assert!(
     words.is_some_and(|words| words.contains("Answer that nothing is to be done.")),
-    "the job keeps the words of its first turn while it waits"
+    "the job keeps the words of its first send while it waits"
   );
 
   // The process is killed in the middle of the wait for the slot, the job aged again.
@@ -321,8 +321,8 @@ async fn a_job_waiting_for_a_road_then_its_slot_is_launched_again_by_each_proces
   assert_eq!(resumed(&scratch, id).await, 2);
   assert_eq!(requests(&scratch, id).await, left, "the request that waited is taken up again");
 
-  // The agent is free again: the job is let in on that request and goes out. With no herdr to stand its turn
-  // in, the turn fails and the job ends saying why, not reaped.
+  // The agent is free again: the job is let in on that request and goes out. With no herdr to stand its send
+  // in, the send fails and the job ends saying why, not reaped.
   scratch.run(r#"DELETE FROM "role_slot_requests" WHERE "owner" = 'busy'"#, vec![]).await;
 
   let ended =
@@ -344,7 +344,7 @@ async fn a_job_waiting_for_a_road_then_its_slot_is_launched_again_by_each_proces
 }
 
 // A job that stood at a tool node's stage when its process ended is carried on by the next process, which calls the
-// tool again and hands its result to the stage after it: the stage had no turn to carry on. The next process is
+// tool again and hands its result to the stage after it: the stage had no send to carry on. The next process is
 // a ground of its own over the same store and machine, which finds the tool host by the variables of the first.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_calls_the_tool_of_the_stage_the_job_stood_at_again() {
@@ -360,7 +360,7 @@ async fn a_restart_calls_the_tool_of_the_stage_the_job_stood_at_again() {
   super::job_reviews::seated(&scratch, 106).await;
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_stage" = 2, "review_nodes" = $2, "turn_words" = 'The words the stage went out on.'
+      r#"UPDATE "jobs" SET "review_stage" = 2, "review_nodes" = $2, "owed_words" = 'The words the stage went out on.'
          WHERE "id" = $1"#,
       vec![106.into(), serde_json::to_string(&nodes).unwrap().into()],
     )
@@ -377,10 +377,10 @@ async fn a_restart_calls_the_tool_of_the_stage_the_job_stood_at_again() {
   assert!(host.lock().unwrap().called.is_empty(), "the killed process had not called the tool");
   assert_eq!(agency_jobs::control::work::resume_launches(&next, Some(sessions.clone())).await, 1);
 
-  let turns = sent(&sessions, 1).await;
+  let sends = sent(&sessions, 1).await;
 
-  assert_eq!(turns[0].0, "job-106");
-  assert!(turns[0].1.contains("formatted 3 files"), "{}", turns[0].1);
+  assert_eq!(sends[0].0, "job-106");
+  assert!(sends[0].1.contains("formatted 3 files"), "{}", sends[0].1);
   assert_eq!(host.lock().unwrap().called.len(), 1, "the tool was called once, by the launch");
 }
 
@@ -404,7 +404,7 @@ async fn a_stage_waiting_for_its_supervisor_still_waits_after_a_restart() {
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "state" = 'running', "review_turn" = 'work', "turn_words" = 'Do this stage now.',
+      r#"UPDATE "jobs" SET "state" = 'running', "review_step" = 'work', "owed_words" = 'Do this stage now.',
            "report" = 'The stage before is done.', "stage_seats" = $2, "role" = 'coder', "item_agent" = NULL,
            "review_nodes" = $3 WHERE "id" = $1"#,
       vec![job.into(), seats.to_string().into(), serde_json::to_string(&nodes).unwrap().into()],
@@ -412,11 +412,11 @@ async fn a_stage_waiting_for_its_supervisor_still_waits_after_a_restart() {
     .await;
 
   let sessions = StandIn::holding();
-  let carried = tokio::spawn(agency_jobs::control::work::carry_review_turn(
+  let carried = tokio::spawn(agency_jobs::control::work::carry_review_send(
     ground.clone(),
     Some(sessions),
     job,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Do this stage now.".into(),
       resume: None,
       fresh: false,
@@ -509,7 +509,7 @@ async fn a_stage_waiting_for_its_supervisor_still_waits_after_a_restart() {
     0,
     "no slot is asked after the restart"
   );
-  assert!(sessions.started.lock().unwrap().is_empty(), "no turn goes out after the restart");
+  assert!(sessions.started.lock().unwrap().is_empty(), "no send goes out after the restart");
   assert!(sessions.sent.lock().unwrap().is_empty());
 
   // The job is ended so the relaunched wait leaves its loop and the test holds no task alive.

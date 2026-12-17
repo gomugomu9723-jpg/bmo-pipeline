@@ -1,4 +1,4 @@
-//! A process standing in for a place's program: recorded as the place's running one, so a turn picked up
+//! A process standing in for a place's program: recorded as the place's running one, so a send picked up
 //! there reads its program alive for as long as the stand-in is held, however slowly the test goes on, and
 //! taken down with its descendants when it is dropped.
 

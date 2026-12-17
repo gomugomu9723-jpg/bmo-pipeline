@@ -1,6 +1,6 @@
 //! A job asked of a running server in the shapes the harness sends (docs/api.md, 「assignments and jobs」): a
 //! launch taken while nothing in the order can answer, the job waiting `starting` with every provider's reason
-//! and holding no slot, and going out once a login reopens; a turn that fails ending the job with why, written
+//! and holding no slot, and going out once a login reopens; a send that fails ending the job with why, written
 //! into its log; the end releasing the assignment, so the worker is held again for the next item; and a job
 //! whose first ask for a slot would wait written waiting, its launch answered with that wait.
 
@@ -368,7 +368,7 @@ async fn a_job_waits_for_a_login_ends_with_why_and_frees_its_worker() {
   assert_eq!(held["jobWaiting"]["seat"], on_claude, "{held}");
   assert!(held["jobWaiting"]["since"].is_number(), "the hold marked its own moment: {held}");
 
-  // The agents are free again: the job is let in, its hold is let go, and its turn, with no herdr to stand
+  // The agents are free again: the job is let in, its hold is let go, and its send, with no herdr to stand
   // it in, fails: the job ends saying why, in its report and in its log.
   scratch.run(r#"DELETE FROM "role_slot_requests" WHERE "owner" = 'busy'"#, vec![]).await;
 
@@ -392,7 +392,7 @@ async fn a_job_waits_for_a_login_ends_with_why_and_frees_its_worker() {
   assert_eq!(ended["outcome"], "failed", "{ended}");
   assert!(!ended["report"].as_str().unwrap_or_default().is_empty(), "{ended}");
   assert_eq!(ended["heldFor"], Value::Null, "{ended}");
-  assert_eq!(ended["jobWaiting"], Value::Null, "a job whose turn went out waits on nothing: {ended}");
+  assert_eq!(ended["jobWaiting"], Value::Null, "a job whose send went out waits on nothing: {ended}");
   assert_eq!(
     scratch
       .count(
@@ -403,7 +403,7 @@ async fn a_job_waits_for_a_login_ends_with_why_and_frees_its_worker() {
     1
   );
 
-  // The turn was a run of the ledger under the job's run name, closed as it failed, with nothing spent.
+  // The send was a run of the ledger under the job's run name, closed as it failed, with nothing spent.
   let run = ended["runId"].as_i64().expect("the job carries its run");
   let (_, kept) = get(port, token, &format!("/runs/{run}")).await;
 
@@ -444,7 +444,7 @@ async fn a_job_waits_for_a_login_ends_with_why_and_frees_its_worker() {
 
   // The agent is free and its road answers, but a request of the same person ahead in the line asks for that agent: the
   // next job
-  // is written waiting for it, and its launch's answer names the wait before its first turn has asked
+  // is written waiting for it, and its launch's answer names the wait before its first send has asked
   // (docs/api.md, 「assignments and jobs」).
   scratch
     .run(
@@ -462,7 +462,7 @@ async fn a_job_waits_for_a_login_ends_with_why_and_frees_its_worker() {
   assert_eq!((status, waiting["state"].as_str()), (201, Some("starting")), "{waiting}");
   assert_eq!(waiting["heldFor"], waits, "{waiting}");
 
-  // The request ahead asks no more, so the line lets the job in: its hold is let go as its turn goes out.
+  // The request ahead asks no more, so the line lets the job in: its hold is let go as its send goes out.
   let id = waiting["id"].as_i64().unwrap();
   let mut ended = Value::Null;
 
@@ -514,7 +514,7 @@ async fn a_running_assignment_whose_job_ended_is_released_as_the_assignments_are
 
   assert_eq!(get(port, token, "/assignments/7").await.1["state"], "released");
 
-  // The job answers what its turn spent, apart and together.
+  // The job answers what its send spent, apart and together.
   let (_, jobs) = get(port, token, "/jobs").await;
   let job = &jobs["items"][0];
 
@@ -1082,7 +1082,7 @@ async fn a_release_frees_the_worker_for_the_next_item() {
   assigned(port, token, 42).await;
 }
 
-// A session's end gives back the holds it took for turns that never started their jobs, and leaves a job's
+// A session's end gives back the holds it took for sends that never started their jobs, and leaves a job's
 // own assignment standing for that job's end.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_s_end_frees_the_holds_it_took_and_leaves_a_running_job_s() {
@@ -1157,7 +1157,7 @@ async fn a_launch_onto_an_agent_that_carries_a_run_is_refused_and_nothing_waits_
   let server = standing::stand_server(home.path(), &data, &scratch.address(), token);
   let port = server.port;
 
-  // Another job stands on the agent in its work turn.
+  // Another job stands on the agent in its work send.
   scratch
     .run(
       r#"INSERT INTO "jobs" ("id", "item_id", "lease_id", "holder_name", "assignment_id", "worker_name", "state",
@@ -1285,7 +1285,7 @@ fn item_labelled(labels: Value) -> Value {
 
 // An item naming a model and a role takes, at its launch, the first free agent of that role on that model, two
 // launches at once taking two different agents; with every such agent busy it is refused and nothing waits to
-// start it, an agent whose jobs all stand in the machine's turn counting as free; an `agent` label stands over
+// start it, an agent whose jobs all rest counting as free; an `agent` label stands over
 // the model; and a model no agent of the role runs is refused with the role's agents (docs/repositories.md, 「An
 // agent an item names」).
 #[tokio::test(flavor = "multi_thread")]
@@ -1526,7 +1526,7 @@ async fn a_launch_held_by_a_seat_acts_for_the_seat_s_owner_and_takes_it() {
 
 // The queue's standing, the idle agent's notice and the launch read an agent's room by one rule from the same
 // rows (docs/role-agents.md, 「When an agent is busy」): with no job on it, and with its only job on another
-// checkout standing in the machine's turn, all three find it free and the launch goes; with a job at work on
+// checkout standing resting, all three find it free and the launch goes; with a job at work on
 // another checkout it carries the one run an agent carries at once, and all three find it busy, the refusal
 // naming the rule and its limit.
 #[tokio::test(flavor = "multi_thread")]
@@ -1611,7 +1611,7 @@ async fn the_standing_the_idle_notice_and_the_launch_judge_an_agent_s_room_alike
 
   assert_eq!((free, offered, status), (true, true, 201), "{launched}");
 
-  // A job at work on another checkout, its turn off the model: the agent is at its limit.
+  // A job at work on another checkout, its send off the model: the agent is at its limit.
   scratch.run(r#"UPDATE "jobs" SET "close_merged" = true"#, vec![]).await;
   scratch
     .run(

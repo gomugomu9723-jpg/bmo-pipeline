@@ -283,7 +283,7 @@ pub(super) fn forked() -> Pipeline {
   pipeline
 }
 
-// The fork graph whose second branch calls a tool in place of running a turn.
+// The fork graph whose second branch calls a tool in place of running a send.
 pub(super) fn forked_with_tool() -> Pipeline {
   let mut pipeline = forked();
 
@@ -371,9 +371,9 @@ fn a_failed_branch_takes_its_siblings_back_until_its_loop_is_spent() {
   assert_eq!(progress, before);
 }
 
-// A turn of the job's own at a node of a branch, as one the supervisor asks for after that branch failed.
+// A send of the job's own at a node of a branch, as one the supervisor asks for after that branch failed.
 #[test]
-fn a_turn_of_the_job_s_own_in_a_branch_sends_the_stopped_ones_out_or_passes_the_join() {
+fn a_send_of_the_job_s_own_in_a_branch_sends_the_stopped_ones_out_or_passes_the_join() {
   let graph = forked();
   let mut forked = Progress::from_stage(&graph, Some(1), 6).unwrap();
 
@@ -613,10 +613,10 @@ fn a_node_naming_its_agent_wrongly_is_refused() {
     ("naming an agent with no key", |pipeline| {
       at(pipeline, REVIEW_A).seat = Some(String::new())
     }),
-    ("naming an agent, and a join runs no turn", |pipeline| {
+    ("naming an agent, and a join runs no send", |pipeline| {
       at(pipeline, JOIN).seat = Some("critic".to_owned());
     }),
-    ("naming an agent, and a join runs no turn", |pipeline| {
+    ("naming an agent, and a join runs no send", |pipeline| {
       at(pipeline, JOIN).declare = Some(declaring("p", "q", "m"));
     }),
   ];

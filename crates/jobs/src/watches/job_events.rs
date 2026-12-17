@@ -356,7 +356,7 @@ async fn told(
         .await?;
       println!("queue: held item #{id} waits on nothing more, owed to its orderer");
     }
-    // A note on the item of a job that runs is the job's, kept for it and handed to its turn
+    // A note on the item of a job that runs is the job's, kept for it and handed to its send
     // (docs/agent-control.md, 「Words for a running job」); a note on any other item tells nobody.
     "note.created" => {
       if let Some(note) = crate::job_words::Note::of(data) {

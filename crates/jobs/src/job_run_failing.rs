@@ -1,14 +1,14 @@
 //! A background run a resting job waits on that keeps failing while it goes, told to its item's orderer before
 //! the run ends (docs/agent-control.md, 「A command the round rests on is held to the same clock」). A job resting
 //! on such a run is not stalled: its log grows, and a reading that looks only for growth, processor time or a
-//! turn ending calls the run healthy. What the run's own log counts is what its reader has to look at, so the
+//! send ending calls the run healthy. What the run's own log counts is what its reader has to look at, so the
 //! notice carries the command, how long it has run, the path of the log its output really reaches, when that grew,
 //! its last lines and the counts the runner printed.
 //!
-//! It is the notice `job-run-failing` in agency's outbox, kept while the run stands so and let go as the turn
+//! It is the notice `job-run-failing` in agency's outbox, kept while the run stands so and let go as the send
 //! ends. The row carries the task beside the item, so two commands of one job are told apart and each is let go on
-//! its own. One command is told once over the turn that rests on it, however far its failures go on growing: the
-//! watch remembers what it told, and the turn's end lets every notice of its item go.
+//! its own. One command is told once over the send that rests on it, however far its failures go on growing: the
+//! watch remembers what it told, and the send's end lets every notice of its item go.
 
 use std::collections::BTreeMap;
 
@@ -68,7 +68,7 @@ pub fn told_of(member: &Value, one: &FailingCommand, orderer: &Orderer) -> Value
   notice_of(item, &one.task, orderer, summary, order)
 }
 
-/// The notice of one failing command of a resting job, owed to its item's orderer and kept until the turn ends;
+/// The notice of one failing command of a resting job, owed to its item's orderer and kept until the send ends;
 /// nothing is owed where the job holds no item.
 pub async fn tell(
   db: &DatabaseConnection,

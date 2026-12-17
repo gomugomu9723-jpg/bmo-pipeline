@@ -1,5 +1,5 @@
 //! A job a supervisor stops (docs/api.md, 「assignments and jobs」): by its id or by its item, whoever or
-//! whatever the supervisor's turn was answering when it asked.
+//! whatever the supervisor's send was answering when it asked.
 
 use axum::http::{Method, StatusCode};
 use axum::response::Response;

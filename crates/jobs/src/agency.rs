@@ -1,22 +1,22 @@
-//! What the pipeline reads or asks of agency's process: the cancel of a run, words offered to a working turn,
-//! the supply a job's turn was chosen and what each run's turn waits on. In agency's own process each is read
+//! What the pipeline reads or asks of agency's process: the cancel of a run, words offered to a working send,
+//! the supply a job's send was chosen and what each run waits on. In agency's own process each is read
 //! there; a pipeline standing apart reaches the agency it stands beside over its routes
-//! (docs/api.md, 「executions」, 「asides」, 「supply choices」, 「turn waits」 and 「tool calls」).
+//! (docs/api.md, 「executions」, 「asides」, 「supply choices」, 「run waits」 and 「tool calls」).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use agency_server::control::{Call, Refused, tool_calls};
 use agency_server::door::aside;
-use agency_server::door::turn::AsideOutcome;
+use agency_server::door::resident::AsideOutcome;
 use agency_server::places::Ground;
 use agency_server::queue::stops::Stops;
+use agency_server::run_waits::{HOLDING_COMMAND, HOLDING_WORK};
 use agency_server::supply::Chosen;
-use agency_server::turn_waits::{HOLDING_COMMAND, HOLDING_WORK};
 use axum::http::StatusCode;
 use bmo_agency_client::{
-  AgencyClient, AsideAsk, AsideSaid, ClientFailure, ExecutionChange, SupplyChoice, ToolCallAsk, ToolCalled,
-  TurnWait,
+  AgencyClient, AsideAsk, AsideSaid, ClientFailure, ExecutionChange, RunWait, SupplyChoice, ToolCallAsk,
+  ToolCalled,
 };
 use policy::fill_marks;
 use policy::job_review::{JOB_REVIEW, NodeTool};
@@ -38,7 +38,7 @@ pub fn apart() -> Option<&'static AgencyClient> {
   APART.get()
 }
 
-/// What cancels the runs of the jobs' turns.
+/// What cancels the runs of the jobs' sends.
 pub enum RunStops {
   Here(Stops),
   Over(AgencyClient),
@@ -74,7 +74,7 @@ impl RunStops {
   }
 }
 
-/// Words offered to the run's working turn, answered once a look of the turn says what became of them; none
+/// Words offered to the run's working send, answered once a look of the send says what became of them; none
 /// where no door of the run listens for words.
 pub async fn offer_aside(run: &str, words: &str) -> Option<AsideOutcome> {
   match apart() {
@@ -112,7 +112,7 @@ pub async fn offer_over(agency: &AgencyClient, run: &str, words: &str) -> Option
   }
 }
 
-/// The supply a job's turn was chosen, told under each name its launch reads it by to the agency this process
+/// The supply a job's send was chosen, told under each name its launch reads it by to the agency this process
 /// stands apart from; in agency's own process the launch reads what the choice kept there.
 pub async fn tell_supply(names: &[&str], chosen: &Chosen) -> Result<(), String> {
   match apart() {
@@ -134,21 +134,21 @@ pub async fn supply_over(agency: &AgencyClient, names: &[&str], chosen: &Chosen)
   Ok(())
 }
 
-/// What each run's turn waited on at one reading.
+/// What each run's send waited on at one reading.
 #[derive(Clone, Debug, Default)]
-pub struct TurnWaits(BTreeMap<String, TurnWait>);
+pub struct RunWaits(BTreeMap<String, RunWait>);
 
-impl TurnWaits {
-  fn of(items: Vec<TurnWait>) -> Self {
+impl RunWaits {
+  fn of(items: Vec<RunWait>) -> Self {
     Self(items.into_iter().map(|wait| (wait.run.clone(), wait)).collect())
   }
 
   /// The waits this process's own watches read now.
   pub fn here() -> Self {
-    Self::of(agency_server::turn_waits::snapshot())
+    Self::of(agency_server::run_waits::snapshot())
   }
 
-  pub fn run(&self, run: &str) -> Option<&TurnWait> {
+  pub fn run(&self, run: &str) -> Option<&RunWait> {
     self.0.get(run)
   }
 
@@ -170,39 +170,39 @@ impl TurnWaits {
     self.named(|wait| wait.parked)
   }
 
-  /// The runs whose turn waits on shell commands alone.
+  /// The runs whose wait stands on shell commands alone.
   pub fn in_command(&self) -> BTreeSet<String> {
     self.named(|wait| wait.in_command)
   }
 
-  fn named(&self, holds: impl Fn(&TurnWait) -> bool) -> BTreeSet<String> {
+  fn named(&self, holds: impl Fn(&RunWait) -> bool) -> BTreeSet<String> {
     self.0.values().filter(|wait| holds(wait)).map(|wait| wait.run.clone()).collect()
   }
 }
 
-/// The turn waits as they stand now.
-pub async fn turn_waits() -> Result<TurnWaits, String> {
+/// The run waits as they stand now.
+pub async fn run_waits() -> Result<RunWaits, String> {
   match apart() {
     Some(agency) => waits_over(agency).await,
-    None => Ok(TurnWaits::here()),
+    None => Ok(RunWaits::here()),
   }
 }
 
-/// `turn_waits` of the agency given.
-pub async fn waits_over(agency: &AgencyClient) -> Result<TurnWaits, String> {
+/// `run_waits` of the agency given.
+pub async fn waits_over(agency: &AgencyClient) -> Result<RunWaits, String> {
   agency
-    .list_turn_waits()
+    .list_run_waits()
     .await
-    .map(|list| TurnWaits::of(list.items))
-    .map_err(|why| format!("the turn waits were not read: {why}"))
+    .map(|list| RunWaits::of(list.items))
+    .map_err(|why| format!("the run waits were not read: {why}"))
 }
 
-/// `turn_waits` for a reading that only tells what is waited on: one that failed is said and tells no wait.
-pub async fn waits_told() -> TurnWaits {
-  turn_waits().await.unwrap_or_else(|why| {
+/// `run_waits` for a reading that only tells what is waited on: one that failed is said and tells no wait.
+pub async fn waits_told() -> RunWaits {
+  run_waits().await.unwrap_or_else(|why| {
     eprintln!("agency: {why}");
 
-    TurnWaits::default()
+    RunWaits::default()
   })
 }
 

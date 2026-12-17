@@ -1,7 +1,7 @@
 //! Usage by person and by source (docs/api.md, 「accounts, rest and usage」; docs/supply.md, 「The ledger」): the
 //! ledger's runs, their cost and source as their closing and their mark wrote them, grouped by the account a
 //! supervisor's run was for, `none` for the deployment's own, and by the source each went out on, every group
-//! with what it cost; the jobs' model groups with what their turns' costs added up to; and another word refused
+//! with what it cost; the jobs' model groups with what their sends' costs added up to; and another word refused
 //! naming the two.
 
 use std::sync::Arc;
@@ -57,7 +57,7 @@ async fn spent_run(scratch: &Scratch, agent: &str, input: i64, cost_micros: i64,
   }
 }
 
-// The groups an answer holds, each its key, its tokens, its turns and its cost.
+// The groups an answer holds, each its key, its tokens, its sends and its cost.
 fn groups(usage: &Value) -> Vec<(String, i64, Value, Value)> {
   usage["groups"]
     .as_array()
@@ -67,7 +67,7 @@ fn groups(usage: &Value) -> Vec<(String, i64, Value, Value)> {
       (
         group["key"].as_str().unwrap().to_owned(),
         group["tokens"].as_i64().unwrap(),
-        group["turns"].clone(),
+        group["sends"].clone(),
         group["costUsd"].clone(),
       )
     })
@@ -98,15 +98,15 @@ async fn usage_groups_the_ledger_s_runs_by_person_and_by_source_and_the_jobs_by_
   .unwrap()
   .try_get("", "id")
   .unwrap();
-  let turn = |cost_micros| {
+  let send = |cost_micros| {
     Some(Spent {
       cost_micros,
       ..Spent::default()
     })
   };
 
-  add_job_cost(scratch.db(), job, turn(750_000), None).await;
-  add_job_cost(scratch.db(), job, turn(750_000), Some("plan")).await;
+  add_job_cost(scratch.db(), job, send(750_000), None).await;
+  add_job_cost(scratch.db(), job, send(750_000), Some("plan")).await;
   add_job_cost(scratch.db(), job, None, None).await;
 
   assert_eq!(

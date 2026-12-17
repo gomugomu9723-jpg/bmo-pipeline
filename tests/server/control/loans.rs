@@ -158,7 +158,7 @@ async fn a_launch_lends_each_repository_its_item_names_on_the_job_s_branch_and_n
   launched(&ground, Some(sessions.clone()), 21, None)
     .await
     .unwrap()
-    .expect("the turn's end");
+    .expect("the send's end");
 
   // A support worktree of each, the one recorded already and the other's made for the loan, each on the job's
   // branch.
@@ -169,10 +169,10 @@ async fn a_launch_lends_each_repository_its_item_names_on_the_job_s_branch_and_n
   assert_eq!(standing_branch(&web_support).as_deref(), Some("work/210"));
   assert_eq!(standing_branch(&support).as_deref(), Some("work/210"));
 
-  // The turn's prompt opens, under its title, with each lent repository, its path and its branch, and the job
+  // The send's prompt opens, under its title, with each lent repository, its path and its branch, and the job
   // keeps that prompt.
-  let turns = sessions.turns();
-  let prompt = &turns[0].2;
+  let sends = sessions.sends();
+  let prompt = &sends[0].2;
 
   assert!(prompt.starts_with("# item 210\n\n## Checkouts lent to this job\n"), "{prompt}");
   assert!(prompt.contains(&format!("- `web`: `{web_support}`, on `work/210`")), "{prompt}");
@@ -339,7 +339,7 @@ async fn a_job_is_lent_no_checkout_past_its_bound() {
   assert_eq!(refused.code.as_deref(), Some("too-many-checkouts"), "{}", refused.error);
 }
 
-// A job holding as many checkouts as its bound lets, its own among them, whose turn is launched again under review
+// A job holding as many checkouts as its bound lets, its own among them, whose send is launched again under review
 // is lent the very loans it holds: a loan it was refused earlier, let go at once, is neither asked for again nor
 // counted against the bound.
 #[tokio::test(flavor = "multi_thread")]
@@ -603,7 +603,7 @@ async fn a_machine_at_its_count_of_jobs_still_makes_a_checkout_for_a_loan() {
   launched(&ground, Some(sessions.clone()), 23, None)
     .await
     .unwrap()
-    .expect("the turn's end");
+    .expect("the send's end");
 
   assert_eq!(lent_to(&scratch, 23).await, vec!["ui-w2".to_owned()], "the loan made its checkout");
 }

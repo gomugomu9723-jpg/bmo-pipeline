@@ -392,7 +392,7 @@ pub async fn loan_watch(ground: &Ground) -> Watch {
 
 /// The repositories a job is to be lent: those its item named at its launch, then every other whose loan it kept,
 /// each once. A kept loan is one it holds now or one given back as the job gave its checkout up, which marks when
-/// its give-back began; a loan let go at once, as a lending that could not keep it, was never the job's, so a turn
+/// its give-back began; a loan let go at once, as a lending that could not keep it, was never the job's, so a send
 /// launched again neither asks for it nor counts it against the job's bound.
 pub async fn wanted(ground: &Ground, id: i64) -> Result<Vec<String>, Refused> {
   let named = one(
@@ -433,7 +433,7 @@ pub async fn wanted(ground: &Ground, id: i64) -> Result<Vec<String>, Refused> {
   Ok(wanted)
 }
 
-/// Every repository the job is to be lent, lent together before its turn (docs/worker-slots.md, 「A checkout lent
+/// Every repository the job is to be lent, lent together before its send (docs/worker-slots.md, 「A checkout lent
 /// to a job」): where any has no checkout to give, what the pass took is given back and the job waits, its
 /// `heldFor` naming them and its orderer told once, looking again as jobs and assignments change, with no clock;
 /// then each it took is put on the job's branch. None where the job was stopped while it waited; an error where a

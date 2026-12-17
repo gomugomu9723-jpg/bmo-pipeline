@@ -645,7 +645,6 @@ fn a_draft_is_told_as_one_line_with_its_kind_event_who_raised_it_and_where() {
   assert_eq!(told["events"], json!(["item-awaits-approval:#2434"]));
   assert_eq!(told["room"], json!(-9_000_000_000_003_i64));
   assert_eq!(told["said"]["order"], "Job#2434 draft awaits approval: raised by Job#2432, w1");
-  assert_eq!(told.get("whisper"), None, "a draft awaiting approval is told in the room");
   assert_eq!(
     approval_instruction(&draft, &room(None))["room"],
     Value::Null,
@@ -936,7 +935,6 @@ fn a_held_item_whose_wait_ended_is_told_as_one_line_with_its_reason_and_each_mom
     "Job#2650 held (waits on the parser and its deployment), every moment it waits for has ended: Job#2649 to be \
      done (it came); Job#2651 to go live (it can no longer come: that item was dropped or merged)"
   );
-  assert_eq!(told.get("whisper"), None, "the end of a wait is told in the room");
 }
 
 fn on_model(id: i64, model: &str) -> Open {
@@ -1393,7 +1391,7 @@ fn a_seat_holding_a_resting_job_keeps_its_reason_with_that_job_and_never_reads_i
       Resting {
         job: 908538,
         item: 4483,
-        holding: agency_server::turn_waits::HOLDING_WORK,
+        holding: agency_server::run_waits::HOLDING_WORK,
       },
     )]),
     ..standing(vec![for_coder(1)], &["w1"])
@@ -1409,14 +1407,14 @@ fn a_seat_holding_a_resting_job_keeps_its_reason_with_that_job_and_never_reads_i
     "a seat with nothing resting still reads idle"
   );
 
-  // A seat whose turn stands in a shell command of its turn is named as one.
+  // A seat whose job rests in a shell command is named as one.
   let command = Standing {
     resting: BTreeMap::from([(
       "coder-rest".to_owned(),
       Resting {
         job: 7,
         item: 9,
-        holding: agency_server::turn_waits::HOLDING_COMMAND,
+        holding: agency_server::run_waits::HOLDING_COMMAND,
       },
     )]),
     ..held
@@ -1425,7 +1423,7 @@ fn a_seat_holding_a_resting_job_keeps_its_reason_with_that_job_and_never_reads_i
   let reason = kept.iter().find(|one| one.subject == "agent:coder-rest").expect("its reason");
 
   assert!(
-    reason.reason.contains("its job 7 of Job#9 standing in a shell command of its turn"),
+    reason.reason.contains("its job 7 of Job#9 standing in a shell command of its send"),
     "{}",
     reason.reason
   );

@@ -1,4 +1,4 @@
-//! The checks a job runs, kept so a turn holding its seat over a check failing again and again with nothing of its
+//! The checks a job runs, kept so a send holding its seat over a check failing again and again with nothing of its
 //! checkouts changed is noticed (docs/agent-control.md, 「A check run again over a checkout that did not change」):
 //! which command is the same check, when a run of it counts, the policy's runs and minutes that mark the job, what
 //! clears the mark, how the checkouts a job holds are read, and the standing notice and the marks the reads answer.
@@ -261,7 +261,7 @@ async fn a_marked_job_is_told_as_a_standing_notice_and_answered_with_its_moment_
 
   assert_no_instruction(order);
 
-  // The mark stands in the store the reads ask, with its moment, beside the turn's stall.
+  // The mark stands in the store the reads ask, with its moment, beside the send's stall.
   job_stall::tell(
     scratch.db(),
     &vars,

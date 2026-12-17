@@ -1,9 +1,9 @@
 //! Words for a running job (docs/agent-control.md, 「Words for a running job」): a job addressed by itself or by
-//! any session a turn of it started; every word for it, said to it or noted on its item, kept in the store
-//! before anything is tried; the turn the job works now offered them at its next look, this process's or one
-//! picked up across a restart; and any later turn of the job carrying what is still kept behind its own prompt.
-//! A word is marked handed only once a turn of the job took it, so none is lost to a turn's end, a review
-//! between stages or a restart. A word is kept as said and goes into a turn in the worker's language
+//! any session a send of it started; every word for it, said to it or noted on its item, kept in the store
+//! before anything is tried; the send the job works now offered them at its next look, this process's or one
+//! picked up across a restart; and any later send of the job carrying what is still kept behind its own prompt.
+//! A word is marked handed only once a send of the job took it, so none is lost to a send's end, a review
+//! between stages or a restart. A word is kept as said and goes into a send in the worker's language
 //! (docs/worker-language.md, 「What agency translates on the way in」).
 
 use std::collections::{BTreeMap, HashSet};
@@ -16,15 +16,15 @@ use serde_json::Value;
 use store::{Fault, all, one, run};
 
 use crate::agency;
-use agency_server::door::turn::AsideOutcome;
+use agency_server::door::resident::AsideOutcome;
 use agency_server::job_facts::RUNNING;
 use agency_server::now_ms;
 use agency_server::peers::gate::Gate;
 use agency_server::queue::settings;
 use agency_server::run_log::lines::Line;
 use agency_server::run_log::{AgentKind, RunLog, Target};
-use agency_server::turn_pickup;
-use agency_server::turn_pickup::InFlight;
+use agency_server::run_pickup;
+use agency_server::run_pickup::InFlight;
 
 /// The actor the job service writes its own records of an item under.
 const SERVICE_ACTOR: &str = "bmo-job";
@@ -90,14 +90,14 @@ impl Job {
     RUNNING.contains(&self.state.as_str())
   }
 
-  /// The run the job's lines stand under where no turn of it works now, and the name the job is read by: the
+  /// The run the job's lines stand under where no send of it works now, and the name the job is read by: the
   /// one its row holds, or one made from its own id where the row holds none.
   pub fn own_run(&self) -> String {
     self.run.clone().unwrap_or_else(|| format!("job-{}", self.id))
   }
 
-  /// Whether a note is one the job is not handed: written by its own turn, the job service's own record,
-  /// carried by the prompt it was launched with, or a handoff, which the turn that goes on opens with already.
+  /// Whether a note is one the job is not handed: written by its own send, the job service's own record,
+  /// carried by the prompt it was launched with, or a handoff, which the send that goes on opens with already.
   fn passes_over(&self, note: &Note) -> bool {
     let own = note.actor == self.worker || self.agent.as_deref() == Some(note.actor.as_str());
     let carried = match self.notes_through {
@@ -129,7 +129,7 @@ pub async fn named(db: &impl ConnectionTrait, id: i64) -> Result<Option<Job>, Fa
   job_where(db, r#"j."id" = $1"#, vec![id.into()]).await
 }
 
-/// The job a session id names: the session its turn works in now, or one an earlier turn of it started. A job
+/// The job a session id names: the session its send works in now, or one an earlier send of it started. A job
 /// that runs is named before one that has ended, the newest first, since a process before this one may have
 /// given an ended job's session the same id.
 pub async fn of_session(db: &impl ConnectionTrait, session: &str) -> Result<Option<Job>, Fault> {
@@ -148,7 +148,7 @@ pub async fn of_session(db: &impl ConnectionTrait, session: &str) -> Result<Opti
   Ok(row.as_ref().map(Job::of).transpose()?)
 }
 
-/// The running job whose turn a session this process holds carries now, where one does.
+/// The running job whose send a session this process holds carries now, where one does.
 pub async fn working_in(db: &impl ConnectionTrait, session: &str) -> Result<Option<Job>, Fault> {
   job_where(
     db,
@@ -178,7 +178,7 @@ pub async fn running_at(db: &impl ConnectionTrait, worker: &str) -> Result<Optio
   .await
 }
 
-/// A session a turn of the job started, recorded against the job so its id addresses the job until it ends.
+/// A session a send of the job started, recorded against the job so its id addresses the job until it ends.
 pub async fn session_began(db: &impl ConnectionTrait, job: i64, session: &str) {
   let written = run(
     db,
@@ -193,17 +193,17 @@ pub async fn session_began(db: &impl ConnectionTrait, job: i64, session: &str) {
   }
 }
 
-/// The turn of the job going now, as it is kept in flight: this process's or one it picked up.
-pub async fn turn_of(db: &DatabaseConnection, job: i64) -> Option<InFlight> {
-  let turns = turn_pickup::in_flight(db).await.ok()?;
+/// The send of the job going now, as it is kept in flight: this process's or one it picked up.
+pub async fn send_of(db: &DatabaseConnection, job: i64) -> Option<InFlight> {
+  let sends = run_pickup::in_flight(db).await.ok()?;
 
-  turns
+  sends
     .into_iter()
-    .filter(|turn| turn.job == Some(job))
-    .max_by_key(|turn| turn.started_at)
+    .filter(|send| send.job == Some(job))
+    .max_by_key(|send| send.started_at)
 }
 
-/// A word for the job kept until a turn of it takes it; none where a note it came from was kept already.
+/// A word for the job kept until a send of it takes it; none where a note it came from was kept already.
 async fn keep(
   db: &impl ConnectionTrait,
   job: i64,
@@ -222,7 +222,7 @@ async fn keep(
   Ok(row.map(|row| row.try_get::<i64>("", "id")).transpose()?)
 }
 
-// The words kept for the job that no turn took yet, in the order they were kept.
+// The words kept for the job that no send took yet, in the order they were kept.
 async fn waiting(db: &impl ConnectionTrait, job: i64) -> Result<Vec<(i64, String)>, Fault> {
   let rows = all(
     db,
@@ -239,7 +239,7 @@ async fn waiting(db: &impl ConnectionTrait, job: i64) -> Result<Vec<(i64, String
   )
 }
 
-// The kept words offered to a working turn now, by this process: an offer may stand for as long as the turn
+// The kept words offered to a working send now, by this process: an offer may stand for as long as the send
 // does, so its claim is held here rather than in the store, and a restart meanwhile leaves the word kept.
 static OFFERING: LazyLock<Mutex<HashSet<(i64, i64)>>> = LazyLock::new(Mutex::default);
 
@@ -248,7 +248,7 @@ fn offering() -> MutexGuard<'static, HashSet<(i64, i64)>> {
   OFFERING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// A kept word marked handed, so no offer or turn takes it again; false where one already did.
+// A kept word marked handed, so no offer or send takes it again; false where one already did.
 async fn claim(db: &impl ConnectionTrait, word: i64) -> bool {
   run(
     db,
@@ -259,13 +259,13 @@ async fn claim(db: &impl ConnectionTrait, word: i64) -> bool {
   .is_ok_and(|changed| changed == 1)
 }
 
-// Kept words a turn did not take, left for the next.
+// Kept words a send did not take, left for the next.
 async fn release(db: &impl ConnectionTrait, words: &[i64]) {
   for word in words {
     if let Err(why) =
       run(db, r#"UPDATE "job_words" SET "handed_at" = NULL WHERE "id" = $1"#, vec![(*word).into()]).await
     {
-      eprintln!("job word {word}: it was not left for the job's next turn: {}", why.detail);
+      eprintln!("job word {word}: it was not left for the job's next send: {}", why.detail);
     }
   }
 }
@@ -273,10 +273,10 @@ async fn release(db: &impl ConnectionTrait, words: &[i64]) {
 /// What became of one word said to a job.
 #[derive(Clone, Debug)]
 pub struct Said {
-  /// What the turn working now answered, none where no turn of the job took the offer.
+  /// What the send working now answered, none where no send of the job took the offer.
   pub outcome: Option<AsideOutcome>,
-  /// The turn offered the words, where one of the job's works now.
-  pub turn: Option<InFlight>,
+  /// The send offered the words, where one of the job's works now.
+  pub send: Option<InFlight>,
   /// The run the word's lines stand under.
   pub run: String,
   /// The line written under it.
@@ -284,7 +284,7 @@ pub struct Said {
 }
 
 /// A word for a running job: kept, written to its log, and offered with every word still kept for it to the
-/// turn it works now, the outcome answered being this word's own.
+/// send it works now, the outcome answered being this word's own.
 pub async fn say(
   db: &DatabaseConnection,
   gate: &dyn Gate,
@@ -300,7 +300,7 @@ pub async fn say(
   Ok(Some(offered_now(db, gate, job, word, text).await?))
 }
 
-// A word kept for the job written to its log and offered, with every word still kept before it, to the turn the
+// A word kept for the job written to its log and offered, with every word still kept before it, to the send the
 // job works now; the outcome answered is this word's own.
 async fn offered_now(
   db: &DatabaseConnection,
@@ -309,13 +309,13 @@ async fn offered_now(
   word: i64,
   text: &str,
 ) -> Result<Said, Fault> {
-  let turn = turn_of(db, job.id).await;
-  let run = turn.as_ref().map_or_else(|| job.own_run(), |turn| turn.run.clone());
+  let send = send_of(db, job.id).await;
+  let run = send.as_ref().map_or_else(|| job.own_run(), |send| send.run.clone());
 
   line(db, job, &run, "prompt", text).await;
 
-  let offered = match &turn {
-    Some(turn) => offer(db, gate, job, turn).await?,
+  let offered = match &send {
+    Some(send) => offer(db, gate, job, send).await?,
     None => vec![],
   };
   let outcome = offered.iter().find(|(id, _)| *id == word).map(|(_, outcome)| *outcome);
@@ -331,7 +331,7 @@ async fn offered_now(
 
   Ok(Said {
     outcome,
-    turn,
+    send,
     run,
     note,
   })
@@ -365,23 +365,23 @@ async fn tell(db: &DatabaseConnection, job: &Job, under: &str, word: i64, outcom
 /// The line written under a word for what became of it.
 fn account(outcome: Option<AsideOutcome>) -> String {
   match outcome {
-    Some(AsideOutcome::Delivered) => "The turn took the words.".to_owned(),
+    Some(AsideOutcome::Delivered) => "The send took the words.".to_owned(),
     Some(AsideOutcome::Waiting) => format!(
-      "The turn waits on a person's answer, so the words stayed out. {}",
+      "The send waits on a person's answer, so the words stayed out. {}",
       WORKER_WORDS.job.kept
     ),
     Some(AsideOutcome::Refused) | None => WORKER_WORDS.job.kept.clone(),
   }
 }
 
-// Every word kept for the job offered in order to its working turn in the worker's language, until one is not
-// taken: a word the turn took marked handed, and one it did not left kept. Answers each word offered with what
+// Every word kept for the job offered in order to its working send in the worker's language, until one is not
+// taken: a word the send took marked handed, and one it did not left kept. Answers each word offered with what
 // became of it; a word another offer holds is passed.
 async fn offer(
   db: &DatabaseConnection,
   gate: &dyn Gate,
   job: &Job,
-  turn: &InFlight,
+  send: &InFlight,
 ) -> Result<Vec<(i64, AsideOutcome)>, Fault> {
   let mut offered = vec![];
 
@@ -391,7 +391,7 @@ async fn offer(
     }
 
     let text = agency_server::worker_english::english_one(gate, &text).await;
-    let outcome = agency::offer_aside(&turn.run, &text).await;
+    let outcome = agency::offer_aside(&send.run, &text).await;
     let taken = outcome == Some(AsideOutcome::Delivered) && claim(db, word).await;
 
     offering().remove(&(job.id, word));
@@ -408,22 +408,22 @@ async fn offer(
   Ok(offered)
 }
 
-/// The words kept for the job that a turn of it now carries, taken until the turn says whether it went out.
+/// The words kept for the job that a send of it now carries, taken until the send says whether it went out.
 #[derive(Debug, Default)]
 pub struct Carried {
   job: i64,
   words: Vec<i64>,
-  /// The paragraph the turn carries behind its own prompt, none where nothing was kept.
+  /// The paragraph the send carries behind its own prompt, none where nothing was kept.
   pub text: Option<String>,
 }
 
-// The setting that keeps which words went out with the job's turn where the pipeline stands apart, since it may be
-// started again under that turn.
+// The setting that keeps which words went out with the job's send where the pipeline stands apart, since it may be
+// started again under that send.
 fn carried_key(job: i64) -> String {
   format!("job-words-carried:{job}")
 }
 
-// The words that went out with the job's turn kept beside it, or nothing where none did.
+// The words that went out with the job's send kept beside it, or nothing where none did.
 async fn keep_carried(db: &impl ConnectionTrait, job: i64, words: &[i64]) {
   if agency::apart().is_none() {
     return;
@@ -437,11 +437,11 @@ async fn keep_carried(db: &impl ConnectionTrait, job: i64, words: &[i64]) {
   };
 
   if let Err(why) = kept {
-    eprintln!("job {job}: which words went out with its turn was not kept: {}", why.detail);
+    eprintln!("job {job}: which words went out with its send was not kept: {}", why.detail);
   }
 }
 
-/// Every word still kept for the job, taken for the turn about to go out and put into the worker's language.
+/// Every word still kept for the job, taken for the send about to go out and put into the worker's language.
 pub async fn carried(db: &impl ConnectionTrait, gate: &dyn Gate, job: i64) -> Carried {
   let mut words = vec![];
   let mut texts = vec![];
@@ -471,7 +471,7 @@ pub async fn carried(db: &impl ConnectionTrait, gate: &dyn Gate, job: i64) -> Ca
   }
 }
 
-/// The words that went out with the job's turn before this pipeline was started again, so that turn's end settles
+/// The words that went out with the job's send before this pipeline was started again, so that send's end settles
 /// them as a send's does.
 pub async fn carried_before(db: &impl ConnectionTrait, job: i64) -> Carried {
   let words = settings::get(db, &carried_key(job))
@@ -489,7 +489,7 @@ pub async fn carried_before(db: &impl ConnectionTrait, job: i64) -> Carried {
 }
 
 impl Carried {
-  /// The prompt a turn goes out with: its own, and behind it what was kept for the job.
+  /// The prompt a send goes out with: its own, and behind it what was kept for the job.
   pub fn behind(&self, prompt: &str) -> String {
     match &self.text {
       Some(text) => format!("{prompt}\n\n{text}"),
@@ -497,7 +497,7 @@ impl Carried {
     }
   }
 
-  /// The turn did not carry them to the end, so they wait for the job's next turn.
+  /// The send did not carry them to the end, so they wait for the job's next send.
   pub async fn left(self, db: &impl ConnectionTrait) {
     release(db, &self.words).await;
 
@@ -506,7 +506,7 @@ impl Carried {
     }
   }
 
-  /// The turn carried them, said in the job's log under its run.
+  /// The send carried them, said in the job's log under its run.
   pub async fn taken(self, db: &DatabaseConnection, job: i64, run: &str) {
     if self.words.is_empty() {
       return;
@@ -550,8 +550,8 @@ impl Note {
 
 /// A note added to an item kept for the job that runs on it, where one does and the note is not the job's own.
 /// The note is kept before this answers, so the pass reading the events moves its cursor past it only once it
-/// stands; a note kept already is kept once. The offer to the job's working turn goes on apart, so the pass never
-/// waits on a turn's look.
+/// stands; a note kept already is kept once. The offer to the job's working send goes on apart, so the pass never
+/// waits on a send's look.
 pub async fn note_added(
   db: &DatabaseConnection,
   gate: &Arc<dyn Gate>,
@@ -589,15 +589,15 @@ pub async fn note_added(
   println!("queue: item #{}'s note {} kept for job {}", note.item, note.id, job.id);
   tokio::spawn(async move {
     if let Err(why) = offered_now(&db, gate.as_ref(), &job, word, &text).await {
-      eprintln!("job {}: the note {} was not offered to its turn: {}", job.id, note.id, why.detail);
+      eprintln!("job {}: the note {} was not offered to its send: {}", job.id, note.id, why.detail);
     }
   });
 
   Ok(())
 }
 
-/// Every running job's kept words offered again to the turn it works now, so a word kept while that turn could
-/// not take it reaches the turn rather than waiting for the next. Each job's offer goes on apart.
+/// Every running job's kept words offered again to the send it works now, so a word kept while that send could
+/// not take it reaches the send rather than waiting for the next. Each job's offer goes on apart.
 pub async fn offer_kept(db: &DatabaseConnection, gate: &Arc<dyn Gate>) {
   let Ok(rows) = all(
     db,
@@ -613,13 +613,13 @@ pub async fn offer_kept(db: &DatabaseConnection, gate: &Arc<dyn Gate>) {
   };
 
   for job in rows.iter().filter_map(|row| Job::of(row).ok()) {
-    let Some(turn) = turn_of(db, job.id).await else { continue };
+    let Some(send) = send_of(db, job.id).await else { continue };
     let (db, gate) = (db.clone(), gate.clone());
 
     tokio::spawn(async move {
-      if let Ok(offered) = offer(&db, gate.as_ref(), &job, &turn).await {
+      if let Ok(offered) = offer(&db, gate.as_ref(), &job, &send).await {
         for (word, outcome) in offered {
-          tell(&db, &job, &turn.run, word, Some(outcome)).await;
+          tell(&db, &job, &send.run, word, Some(outcome)).await;
         }
       }
     });

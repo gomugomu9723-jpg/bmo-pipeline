@@ -1,8 +1,8 @@
 //! A job carried across its roads (docs/cache-fallback.md, 「One road resolution」; docs/api.md, 「assignments
-//! and jobs」): a turn whose road stopped answering carried again on the next road, the same job, its prompt
+//! and jobs」): a send whose road stopped answering carried again on the next road, the same job, its prompt
 //! opened with the line saying it continues the work and its report saying where it ran; at most once on
 //! each provider; a failure of the work itself moving nothing; and a job whose item names its model carried
-//! on that model alone, over the repository's pin, waiting for it rather than falling back; and a job's turn on
+//! on that model alone, over the repository's pin, waiting for it rather than falling back; and a job's send on
 //! Claude Code carried by the account walk itself, going out on the next account where the first answers with
 //! the firewall's 403, the refusal named in its log and its roads, and ending on the login failure a person
 //! settles where every account refuses, rather than waiting; a job whose Codex login meets its limit going on on the
@@ -23,7 +23,7 @@ use agency_server::control::claude_accounts::{Account, CREDENTIAL_FILE, machine_
 use agency_server::door::record::Reply;
 use agency_server::job_run::claude::failure::{Failure as ClaudeFailure, of_unanswered};
 use agency_server::job_run::claude::renewal::Renewing;
-use agency_server::job_run::claude::turn::{Beside, JobMoves, Settled, ended};
+use agency_server::job_run::claude::send::{Beside, JobMoves, Settled, ended};
 use agency_server::job_run::claude::walk::{Attempt, PassedOver, Walking, on_accounts};
 use agency_server::order::Entry;
 use agency_server::places::Ground;
@@ -33,7 +33,7 @@ use agency_server::road::Road;
 use agency_server::road::continued;
 use agency_server::run_log::{RunLog, Target};
 use agency_server::seeds::deployment;
-use agent_session::{Failure, Opened, TurnAnswer, TurnEnd};
+use agent_session::{Failure, Opened, SendEnd, SpannedAnswer};
 use harness_providers::Machine;
 use sea_orm::DatabaseConnection;
 use serde_json::json;
@@ -64,27 +64,27 @@ fn ground_naming(
   Ground::new(&service, &Machine::with_env(env, home.join("data")), None)
 }
 
-fn limit() -> TurnEnd {
-  TurnEnd {
+fn limit() -> SendEnd {
+  SendEnd {
     failure: Some(Failure::Limit {
       resets_at: None,
       account: None,
       silenced: false,
       model: None,
     }),
-    ..TurnEnd::failed("job-7", "the login's window is full", None)
+    ..SendEnd::failed("job-7", "the login's window is full", None)
   }
 }
 
-/// A stand-in for the worker's session: each turn it is handed kept, each answered by the next end it holds.
+/// A stand-in for the worker's session: each send it is handed kept, each answered by the next end it holds.
 struct Ends {
-  ends: VecDeque<TurnEnd>,
-  turns: Vec<(Road, Entry, String)>,
+  ends: VecDeque<SendEnd>,
+  sends: Vec<(Road, Entry, String)>,
 }
 
 impl Carrier for Ends {
-  async fn carry(&mut self, taken: &Road, entry: &Entry, prompt: &str) -> Result<TurnEnd, String> {
-    self.turns.push((taken.clone(), entry.clone(), prompt.to_owned()));
+  async fn carry(&mut self, taken: &Road, entry: &Entry, prompt: &str) -> Result<SendEnd, String> {
+    self.sends.push((taken.clone(), entry.clone(), prompt.to_owned()));
 
     self.ends.pop_front().ok_or_else(|| "no end is left".to_owned())
   }
@@ -96,9 +96,9 @@ const CLOUDFLARE: &str = "Please run /login · API Error: 403 Attention Required
 // The model the job's item names, which its Claude Code road goes out on.
 const ITEM_MODEL: &str = "item-model";
 
-// A job's turn on Claude Code carried by the account walk itself: each login the turn goes out on kept with
+// A job's send on Claude Code carried by the account walk itself: each login the send goes out on kept with
 // the prompt it went out with, the logins named answering with the firewall's refusal and any other with the
-// work done, and every login passed over told and kept as a job's turn tells and keeps it.
+// work done, and every login passed over told and kept as a job's send tells and keeps it.
 struct Walked<'g> {
   ground: &'g Ground,
   refusing: Vec<&'static str>,
@@ -131,15 +131,15 @@ impl Attempt<String> for Walked<'_> {
   }
 }
 
-// The job's turns, each carried account by account by the walk, its end the turn's end as a job's turn ends.
+// The job's sends, each carried account by account by the walk, its end the send's end as a job's send ends.
 struct Walks<'g> {
   ground: &'g Ground,
   refusing: Vec<&'static str>,
-  turns: Vec<Vec<(String, String)>>,
+  sends: Vec<Vec<(String, String)>>,
 }
 
 impl Carrier for Walks<'_> {
-  async fn carry(&mut self, taken: &Road, _entry: &Entry, prompt: &str) -> Result<TurnEnd, String> {
+  async fn carry(&mut self, taken: &Road, _entry: &Entry, prompt: &str) -> Result<SendEnd, String> {
     let mut walked = Walked {
       ground: self.ground,
       refusing: self.refusing.clone(),
@@ -165,11 +165,11 @@ impl Carrier for Walks<'_> {
     )
     .await
     {
-      Ok(answer) => TurnEnd::answered("job-7", answer),
+      Ok(answer) => SendEnd::answered("job-7", answer),
       Err(failure) => ended("job-7", Err(failure), Beside::default()),
     };
 
-    self.turns.push(walked.went_out);
+    self.sends.push(walked.went_out);
     Ok(end)
   }
 }
@@ -226,7 +226,7 @@ async fn job_notes(scratch: &Scratch) -> Vec<String> {
   .collect()
 }
 
-// A job whose first Claude account answers with the firewall's 403 goes out again, in the same turn, on the
+// A job whose first Claude account answers with the firewall's 403 goes out again, in the same send, on the
 // next account: the refusing account rests alone, the job's log names it and its words, its roads keep the
 // account it moved to with that refusal as the reason, its prompt there says it continues the work, and its
 // report says where it ran.
@@ -239,7 +239,7 @@ async fn a_job_whose_first_account_answers_a_403_goes_out_on_the_next_with_the_r
   let mut carrier = Walks {
     ground: &ground,
     refusing: vec!["default"],
-    turns: vec![],
+    sends: vec![],
   };
 
   let (state, outcome, report, _) =
@@ -247,21 +247,21 @@ async fn a_job_whose_first_account_answers_a_403_goes_out_on_the_next_with_the_r
 
   assert_eq!((state.as_str(), outcome), ("ended", None), "the job answered on the next account");
 
-  let turn = &carrier.turns[..];
-  let refused = format!("Claude account claude-01 (default) refused the turn: \"{CLOUDFLARE}\"");
+  let send = &carrier.sends[..];
+  let refused = format!("Claude account claude-01 (default) refused the send: \"{CLOUDFLARE}\"");
 
-  assert_eq!(turn.len(), 1, "one turn, carried across the accounts inside it");
-  assert_eq!(turn[0].iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["default", "second"]);
-  assert_eq!(turn[0][0].1, job().prompt, "the first account takes the job's own prompt");
-  // The login left cannot be asked, so its run log stands as the handoff the next login's turn opens on.
-  assert!(turn[0][1].1.starts_with("## The last session's handoff"), "{}", turn[0][1].1);
+  assert_eq!(send.len(), 1, "one send, carried across the accounts inside it");
+  assert_eq!(send[0].iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["default", "second"]);
+  assert_eq!(send[0][0].1, job().prompt, "the first account takes the job's own prompt");
+  // The login left cannot be asked, so its run log stands as the handoff the next login's send opens on.
+  assert!(send[0][1].1.starts_with("## The last session's handoff"), "{}", send[0][1].1);
   assert!(
-    turn[0][1].1.contains("\n\nThis job already ran on claude-code · item-model (default)"),
+    send[0][1].1.contains("\n\nThis job already ran on claude-code · item-model (default)"),
     "{}",
-    turn[0][1].1
+    send[0][1].1
   );
-  assert!(turn[0][1].1.contains(&refused), "{}", turn[0][1].1);
-  assert!(turn[0][1].1.ends_with(job().prompt), "{}", turn[0][1].1);
+  assert!(send[0][1].1.contains(&refused), "{}", send[0][1].1);
+  assert!(send[0][1].1.ends_with(job().prompt), "{}", send[0][1].1);
 
   assert_eq!(
     job_notes(&scratch).await,
@@ -322,7 +322,7 @@ async fn a_job_every_claude_account_of_which_refuses_ends_on_the_login_failure_a
   let mut carrier = Walks {
     ground: &ground,
     refusing: vec!["default", "second"],
-    turns: vec![],
+    sends: vec![],
   };
 
   let ended = tokio::time::timeout(Duration::from_secs(20), carry_job(&ground, &job(), &mut carrier)).await;
@@ -330,9 +330,9 @@ async fn a_job_every_claude_account_of_which_refuses_ends_on_the_login_failure_a
     ended.expect("the job ends rather than waits").unwrap().expect("an end");
 
   assert_eq!((state.as_str(), outcome.as_deref()), ("ended", Some("failed")));
-  assert_eq!(carrier.turns.len(), 1, "one turn, on every account");
+  assert_eq!(carrier.sends.len(), 1, "one send, on every account");
   assert_eq!(
-    carrier.turns[0].iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+    carrier.sends[0].iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
     ["default", "second"]
   );
 
@@ -343,7 +343,7 @@ async fn a_job_every_claude_account_of_which_refuses_ends_on_the_login_failure_a
   );
 
   assert!(report.starts_with(&failure), "{report}");
-  let refused = |account: &str| format!("Claude account {account} refused the turn: \"{CLOUDFLARE}\"");
+  let refused = |account: &str| format!("Claude account {account} refused the send: \"{CLOUDFLARE}\"");
 
   assert_eq!(
     job_notes(&scratch).await,
@@ -511,14 +511,14 @@ async fn a_road_that_stopped_answering_leaves_the_job_s_run_log_as_the_handoff_t
     .await;
 
   let mut carrier = Ends {
-    ends: VecDeque::from([limit(), TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([limit(), SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
   carry_job(&ground, &job(), &mut carrier).await.unwrap().expect("an end");
 
-  // The turn on the next road opens on the handoff, ahead of the line saying it continues the work.
-  let next = &carrier.turns[1].2;
-  let opened = next.find("## The last session's handoff").expect("the handoff opens the turn");
+  // The send on the next road opens on the handoff, ahead of the line saying it continues the work.
+  let next = &carrier.sends[1].2;
+  let opened = next.find("## The last session's handoff").expect("the handoff opens the send");
 
   assert!(next.contains("Edited src/area.rs; its tests still fail."), "{next}");
   assert!(opened < next.find("already ran on deepseek").unwrap(), "{next}");
@@ -536,14 +536,14 @@ async fn a_road_that_stopped_answering_leaves_the_job_s_run_log_as_the_handoff_t
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_whose_road_stopped_answering_goes_out_again_on_the_next_road_and_says_so() {
+async fn a_send_whose_road_stopped_answering_goes_out_again_on_the_next_road_and_says_so() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
   let ground = standing(&scratch, home.path()).await;
   let mut carrier = Ends {
-    ends: VecDeque::from([limit(), TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([limit(), SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
 
   let (state, outcome, report, _) =
@@ -551,12 +551,12 @@ async fn a_turn_whose_road_stopped_answering_goes_out_again_on_the_next_road_and
 
   assert_eq!((state.as_str(), outcome), ("ended", None));
   assert_eq!(
-    carrier.turns.iter().map(|(road, _, _)| road.provider.as_str()).collect::<Vec<_>>(),
+    carrier.sends.iter().map(|(road, _, _)| road.provider.as_str()).collect::<Vec<_>>(),
     vec!["deepseek", "claude-code"]
   );
-  assert_eq!(carrier.turns[0].2, job().prompt, "the first road takes the job's own prompt");
-  assert!(carrier.turns[1].2.contains("already ran on deepseek"), "{}", carrier.turns[1].2);
-  assert!(carrier.turns[1].2.ends_with(job().prompt), "{}", carrier.turns[1].2);
+  assert_eq!(carrier.sends[0].2, job().prompt, "the first road takes the job's own prompt");
+  assert!(carrier.sends[1].2.contains("already ran on deepseek"), "{}", carrier.sends[1].2);
+  assert!(carrier.sends[1].2.ends_with(job().prompt), "{}", carrier.sends[1].2);
 
   let report = report.unwrap_or_default();
 
@@ -577,20 +577,20 @@ async fn a_turn_whose_road_stopped_answering_goes_out_again_on_the_next_road_and
   assert_eq!(roads[1]["reason"], "the login's window is full");
 }
 
-// A job carried with one turn its carrier answers `answer` with: the outcome and report that turn leaves.
+// A job carried with one send its carrier answers `answer` with: the outcome and report that send leaves.
 async fn ended_with(answer: &str) -> (Option<String>, String) {
-  ended_as(TurnEnd::answered("job-7", answer)).await
+  ended_as(SendEnd::answered("job-7", answer)).await
 }
 
-// A job carried with one turn that ends as `end`: the outcome and report that turn leaves.
-async fn ended_as(end: TurnEnd) -> (Option<String>, String) {
+// A job carried with one send that ends as `end`: the outcome and report that send leaves.
+async fn ended_as(end: SendEnd) -> (Option<String>, String) {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
   let ground = standing(&scratch, home.path()).await;
   let mut carrier = Ends {
     ends: VecDeque::from([end]),
-    turns: vec![],
+    sends: vec![],
   };
   let (_, outcome, report, _) = carry_job(&ground, &job(), &mut carrier).await.unwrap().expect("an end");
 
@@ -613,20 +613,20 @@ async fn an_answer_written_as_a_tool_call_leaves_no_report_and_an_ordinary_answe
   assert_eq!(report, "The work is done.");
 }
 
-/// a round whose turns ended on the job's own background work, each woken by that work's notice, reports, through
-/// the Claude Code carrier's end, the words its last turn ended on alone
+/// a round whose sends ended on the job's own background work, each woken by that work's notice, reports, through
+/// the Claude Code carrier's end, the words its last send ended on alone
 #[tokio::test(flavor = "multi_thread")]
-async fn a_round_of_turns_ended_on_background_work_reports_its_last_turn_alone() {
-  let turns = [
-    ("Leaving the check running; ending the turn.", Opened::Handed),
+async fn a_round_of_sends_ended_on_background_work_reports_its_last_send_alone() {
+  let sends = [
+    ("Leaving the check running; ending the send.", Opened::Handed),
     ("The check returned exit 0. Leaving the close running.", Opened::Program),
     ("The work is done.", Opened::Program),
   ];
   let reply = Reply {
-    text: turns.iter().map(|(text, _)| *text).collect::<Vec<_>>().join("\n\n"),
-    answers: turns
+    text: sends.iter().map(|(text, _)| *text).collect::<Vec<_>>().join("\n\n"),
+    answers: sends
       .iter()
-      .map(|(text, opened)| TurnAnswer {
+      .map(|(text, opened)| SpannedAnswer {
         text: (*text).into(),
         opened: *opened,
       })
@@ -639,19 +639,19 @@ async fn a_round_of_turns_ended_on_background_work_reports_its_last_turn_alone()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_goes_out_at_most_once_on_each_provider_and_then_ends_as_its_last_turn_did() {
+async fn a_job_goes_out_at_most_once_on_each_provider_and_then_ends_as_its_last_send_did() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
   let ground = standing(&scratch, home.path()).await;
   let mut carrier = Ends {
-    ends: VecDeque::from([limit(), limit(), TurnEnd::answered("job-7", "never asked")]),
-    turns: vec![],
+    ends: VecDeque::from([limit(), limit(), SendEnd::answered("job-7", "never asked")]),
+    sends: vec![],
   };
 
   let (_, outcome, report, _) = carry_job(&ground, &job(), &mut carrier).await.unwrap().expect("an end");
 
-  assert_eq!(carrier.turns.len(), 2, "each provider once");
+  assert_eq!(carrier.sends.len(), 2, "each provider once");
   assert_eq!(outcome.as_deref(), Some("failed"));
   assert!(report.unwrap_or_default().contains("The job ran on deepseek"));
 }
@@ -663,13 +663,13 @@ async fn a_failure_of_the_work_itself_moves_nothing() {
   crate::support::grounds::standalone(&home.path().join("data"));
   let ground = standing(&scratch, home.path()).await;
   let mut carrier = Ends {
-    ends: VecDeque::from([TurnEnd::failed("job-7", "the tests failed: 3 of 40", None)]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::failed("job-7", "the tests failed: 3 of 40", None)]),
+    sends: vec![],
   };
 
   let (_, outcome, report, _) = carry_job(&ground, &job(), &mut carrier).await.unwrap().expect("an end");
 
-  assert_eq!(carrier.turns.len(), 1);
+  assert_eq!(carrier.sends.len(), 1);
   assert_eq!(outcome.as_deref(), Some("failed"));
   assert_eq!(report.as_deref(), Some("the tests failed: 3 of 40"));
 }
@@ -707,8 +707,8 @@ async fn a_job_whose_item_names_its_model_goes_out_on_it_over_the_pin_and_never_
   crate::support::grounds::standalone(&home.path().join("data"));
   let ground = standing(&scratch, home.path()).await;
   let mut carrier = Ends {
-    ends: VecDeque::from([limit(), TurnEnd::answered("job-7", "never asked")]),
-    turns: vec![],
+    ends: VecDeque::from([limit(), SendEnd::answered("job-7", "never asked")]),
+    sends: vec![],
   };
 
   item_names(&scratch, "claude-code", "item-model").await;
@@ -718,7 +718,7 @@ async fn a_job_whose_item_names_its_model_goes_out_on_it_over_the_pin_and_never_
 
   assert_eq!(
     carrier
-      .turns
+      .sends
       .iter()
       .map(|(road, _, _)| (road.provider.as_str(), road.model.as_str()))
       .collect::<Vec<_>>(),
@@ -735,8 +735,8 @@ async fn a_job_whose_item_s_model_cannot_answer_is_held_with_the_reason_and_neve
   let home = tempfile::tempdir().unwrap();
   let ground = standing(&scratch, home.path()).await;
   let mut carrier = Ends {
-    ends: VecDeque::from([TurnEnd::answered("job-7", "never asked")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::answered("job-7", "never asked")]),
+    sends: vec![],
   };
 
   item_names(&scratch, "deepseek", "deepseek-flash").await;
@@ -746,7 +746,7 @@ async fn a_job_whose_item_s_model_cannot_answer_is_held_with_the_reason_and_neve
     tokio::time::timeout(std::time::Duration::from_secs(3), carry_job(&ground, &job(), &mut carrier)).await;
 
   assert!(waited.is_err(), "the job waits for its item's model");
-  assert!(carrier.turns.is_empty(), "no turn went out on another road: {:?}", carrier.turns);
+  assert!(carrier.sends.is_empty(), "no send went out on another road: {:?}", carrier.sends);
 
   let held = job_column(&scratch, "held_for").await.unwrap_or_default();
 
@@ -773,8 +773,8 @@ async fn a_job_whose_road_cannot_answer_is_told_once_and_goes_out_as_its_road_re
     Ground::new(&service, &Machine::with_env(env, home.path().join("data")), None)
   };
   let mut carrier = Ends {
-    ends: VecDeque::from([TurnEnd::answered("job-7", "done")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::answered("job-7", "done")]),
+    sends: vec![],
   };
 
   peers
@@ -802,8 +802,8 @@ async fn a_job_whose_road_cannot_answer_is_told_once_and_goes_out_as_its_road_re
   let (carried, ()) = tokio::join!(carry_job(&ground, &carried_job, &mut carrier), reopen);
   let (_, outcome, _, _) = carried.unwrap().expect("an end");
 
-  assert_eq!(outcome, None, "the turn answered: {:?}", carrier.turns);
-  assert_eq!(carrier.turns.len(), 1);
+  assert_eq!(outcome, None, "the send answered: {:?}", carrier.sends);
+  assert_eq!(carrier.sends.len(), 1);
   assert!(
     started.elapsed() < std::time::Duration::from_secs(30),
     "woken by the move, not the clock"
@@ -824,8 +824,8 @@ async fn a_job_on_its_role_s_order_or_its_repository_s_pin_says_which_chose_it()
   crate::support::grounds::standalone(&home.path().join("data"));
   let ground = standing(&scratch, home.path()).await;
   let answered = || Ends {
-    ends: VecDeque::from([TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
 
   let mut carrier = answered();
@@ -844,7 +844,7 @@ async fn a_job_on_its_role_s_order_or_its_repository_s_pin_says_which_chose_it()
   let mut carrier = answered();
 
   carry_job(&ground, &job(), &mut carrier).await.unwrap().expect("an end");
-  assert_eq!(carrier.turns[0].0.model, "pinned-model");
+  assert_eq!(carrier.sends[0].0.model, "pinned-model");
   assert_eq!(job_column(&scratch, "chosen_by").await.as_deref(), Some("pin"));
 }
 
@@ -897,8 +897,8 @@ async fn a_job_of_a_role_whose_agents_name_no_road_goes_out_on_the_road_of_the_s
   deepseek_balance(&ground, 5.0).await;
 
   let mut carrier = Ends {
-    ends: VecDeque::from([TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
   let carried = Carried {
     id: 7,
@@ -911,7 +911,7 @@ async fn a_job_of_a_role_whose_agents_name_no_road_goes_out_on_the_road_of_the_s
 
   assert_eq!((state.as_str(), outcome), ("ended", None));
 
-  let (taken, entry, _) = &carrier.turns[0];
+  let (taken, entry, _) = &carrier.sends[0];
 
   assert_eq!((taken.provider.as_str(), taken.model.as_str()), ("deepseek", "deepseek-flash"));
   assert_eq!(entry.effort.as_deref(), Some("high"), "the supervisor's effort");
@@ -930,7 +930,7 @@ async fn a_job_of_a_role_whose_agents_name_no_road_goes_out_on_the_road_of_the_s
   consumer.down().await;
 }
 
-// A job on a registered model whose turn answers the bench-lock 503 holds rather than ending: the provider's
+// A job on a registered model whose send answers the bench-lock 503 holds rather than ending: the provider's
 // sentence stands as its `heldFor`, its item's lease is renewed while it holds, and once the answer's block
 // opens it goes out again on the same road and the same session, opening on the line that it continues its
 // work, and answers (docs/cache-fallback.md, 「Who receives that failure」).
@@ -953,8 +953,8 @@ async fn a_job_whose_registered_road_answers_503_holds_and_goes_out_again_on_it(
   item_names(&scratch, "registered", "a-registration").await;
 
   let mut carrier = Ends {
-    ends: VecDeque::from([TurnEnd::failed("job-7", busy, None), TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::failed("job-7", busy, None), SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
 
   let carried_job = job();
@@ -993,11 +993,11 @@ async fn a_job_whose_registered_road_answers_503_holds_and_goes_out_again_on_it(
 
   assert!(held.contains("registered"), "the wait names the provider's road: {held}");
   assert!(held.contains("503"), "the wait names the provider's sentence: {held}");
-  assert_eq!(outcome, None, "the job went on and answered: {:?}", carrier.turns);
+  assert_eq!(outcome, None, "the job went on and answered: {:?}", carrier.sends);
   assert_eq!(report.as_deref(), Some("Done."));
   assert_eq!(
     carrier
-      .turns
+      .sends
       .iter()
       .map(|(road, _, _)| (road.provider.as_str(), road.model.as_str()))
       .collect::<Vec<_>>(),
@@ -1005,11 +1005,11 @@ async fn a_job_whose_registered_road_answers_503_holds_and_goes_out_again_on_it(
     "the same road twice: the job never moved"
   );
   assert!(
-    carrier.turns[1].2.contains("already ran on registered"),
-    "the turn it goes on with continues the work in the checkout: {}",
-    carrier.turns[1].2
+    carrier.sends[1].2.contains("already ran on registered"),
+    "the send it goes on with continues the work in the checkout: {}",
+    carrier.sends[1].2
   );
-  assert!(carrier.turns[1].2.ends_with(carried_job.prompt));
+  assert!(carrier.sends[1].2.ends_with(carried_job.prompt));
   assert_eq!(job_column(&scratch, "held_for").await, None);
 }
 
@@ -1038,8 +1038,8 @@ async fn a_job_whose_registered_road_s_block_opens_while_the_gateway_cannot_serv
   item_names(&scratch, "registered", "a-registration").await;
 
   let mut carrier = Ends {
-    ends: VecDeque::from([TurnEnd::failed("job-7", no_table, None), TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::failed("job-7", no_table, None), SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
   let carried_job = job();
 
@@ -1076,11 +1076,11 @@ async fn a_job_whose_registered_road_s_block_opens_while_the_gateway_cannot_serv
 
   let (_, outcome, report, _) = carried.unwrap().expect("an end");
 
-  assert_eq!(outcome, None, "the job went on and answered: {:?}", carrier.turns);
+  assert_eq!(outcome, None, "the job went on and answered: {:?}", carrier.sends);
   assert_eq!(report.as_deref(), Some("Done."));
   assert_eq!(
     carrier
-      .turns
+      .sends
       .iter()
       .map(|(road, _, _)| (road.provider.as_str(), road.model.as_str()))
       .collect::<Vec<_>>(),
@@ -1219,7 +1219,7 @@ async fn support_standing(scratch: &Scratch, home: &Path) -> (Ground, PathBuf, P
   (ground, base, cwd, head)
 }
 
-// A stand-in for the session: it takes the turn only where the worktree already stands at the base's head.
+// A stand-in for the session: it takes the send only where the worktree already stands at the base's head.
 struct Standing {
   at: PathBuf,
   head: String,
@@ -1228,11 +1228,11 @@ struct Standing {
 }
 
 impl Carrier for Standing {
-  async fn carry(&mut self, taken: &Road, _entry: &Entry, _prompt: &str) -> Result<TurnEnd, String> {
+  async fn carry(&mut self, taken: &Road, _entry: &Entry, _prompt: &str) -> Result<SendEnd, String> {
     self.providers.push(taken.provider.clone());
     self.stood = self.at.join(".git").exists() && git(&self.at, &["rev-parse", "HEAD"]) == self.head;
 
-    Ok(TurnEnd::answered("job-8", "Done."))
+    Ok(SendEnd::answered("job-8", "Done."))
   }
 }
 
@@ -1240,7 +1240,7 @@ impl Carrier for Standing {
 // repository's own script, and only then stands the pane program the first road goes through
 // (docs/worker-slots.md, 「Names and places」); a worktree gone is made again at the next launch.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_first_launch_on_a_fresh_support_makes_its_worktree_before_the_pane_road_takes_the_turn() {
+async fn a_first_launch_on_a_fresh_support_makes_its_worktree_before_the_pane_road_takes_the_send() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
@@ -1262,7 +1262,7 @@ async fn a_first_launch_on_a_fresh_support_makes_its_worktree_before_the_pane_ro
 
   assert_eq!((state.as_str(), outcome), ("ended", None));
   assert_eq!(carrier.providers, vec!["deepseek"], "the first road is the pane program's");
-  assert!(carrier.stood, "the worktree stood before the pane road's turn was taken");
+  assert!(carrier.stood, "the worktree stood before the pane road's send was taken");
   assert!(cwd.join(".git").exists());
   assert!(cwd.join("setup-ran").exists(), "the repository's own setup ran in it");
   assert_eq!(git(&cwd, &["rev-parse", "HEAD"]), head, "detached at the base's main");
@@ -1285,18 +1285,18 @@ async fn a_first_launch_on_a_fresh_support_makes_its_worktree_before_the_pane_ro
   assert_eq!(git(&cwd, &["rev-parse", "HEAD"]), head);
 }
 
-// A checkout keeping a session with runs behind it gets its launch's turn: the carrier the launch hands it
-// writes `start` rather than the launch sitting silently in a program already carrying another turn
+// A checkout keeping a session with runs behind it gets its launch's send: the carrier the launch hands it
+// writes `start` rather than the launch sitting silently in a program already carrying another send
 // (docs/agent-control.md, 「A worker's pane lock」).
 struct Starts {
   lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl Carrier for Starts {
-  async fn carry(&mut self, _taken: &Road, _entry: &Entry, _prompt: &str) -> Result<TurnEnd, String> {
+  async fn carry(&mut self, _taken: &Road, _entry: &Entry, _prompt: &str) -> Result<SendEnd, String> {
     self.lines.lock().unwrap().push("start".to_owned());
 
-    Ok(TurnEnd::answered("job-7", "Done."))
+    Ok(SendEnd::answered("job-7", "Done."))
   }
 }
 
@@ -1339,7 +1339,7 @@ async fn a_launch_on_a_worker_with_runs_writes_start() {
 }
 
 // A job whose agent's own road cannot answer for a clear reason — its key file gone, read before anything goes out —
-// moves onto the agent's fallback road, opening its turn on the run log's handoff and keeping the road it moved
+// moves onto the agent's fallback road, opening its send on the run log's handoff and keeping the road it moved
 // to on its row; a job whose road refuses for no clear reason moves nowhere (docs/role-agents.md, 「An agent's
 // fallback roads」).
 #[tokio::test(flavor = "multi_thread")]
@@ -1398,12 +1398,12 @@ async fn a_job_whose_agent_s_road_cannot_answer_for_a_clear_reason_goes_on_on_it
   std::fs::remove_file(home.path().join("data").join("env").join("deepseek.key")).unwrap();
 
   let mut carrier = Ends {
-    ends: VecDeque::from([TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
   carry_job(&ground, &job(), &mut carrier).await.unwrap().expect("an end");
 
-  let (taken, entry, prompt) = &carrier.turns[0];
+  let (taken, entry, prompt) = &carrier.sends[0];
 
   assert_eq!((taken.provider.as_str(), taken.model.as_str()), ("claude-code", "claude-opus-4-6"));
   assert_eq!(entry.effort.as_deref(), Some("high"), "the fallback's own effort goes with it");
@@ -1516,8 +1516,8 @@ async fn a_job_whose_stage_names_no_agent_falls_back_to_the_next_login_of_its_ro
   rests(&scratch, "default").await;
 
   let mut carrier = Ends {
-    ends: VecDeque::from([TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
   tokio::time::timeout(Duration::from_secs(60), carry_job(&ground, &job(), &mut carrier))
     .await
@@ -1525,7 +1525,7 @@ async fn a_job_whose_stage_names_no_agent_falls_back_to_the_next_login_of_its_ro
     .unwrap()
     .expect("an end");
 
-  let (taken, _, prompt) = &carrier.turns[0];
+  let (taken, _, prompt) = &carrier.sends[0];
 
   assert_eq!(taken.account.as_deref(), Some("second"), "the next login the job may walk");
   assert!(prompt.contains("fallback road claude-code/item-model"), "{prompt}");
@@ -1552,8 +1552,8 @@ async fn a_job_waiting_on_every_login_goes_out_as_a_later_one_reopens() {
   rests(&scratch, "second").await;
 
   let mut carrier = Ends {
-    ends: VecDeque::from([TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
   let reopen = async {
     while job_column(&scratch, "held_for").await.is_none() {
@@ -1576,12 +1576,12 @@ async fn a_job_waiting_on_every_login_goes_out_as_a_later_one_reopens() {
 
   carried.unwrap().expect("an end");
 
-  assert_eq!(carrier.turns[0].0.account.as_deref(), Some("second"));
+  assert_eq!(carrier.sends[0].0.account.as_deref(), Some("second"));
   assert_eq!(job_column(&scratch, "held_for").await, None);
 }
 
 // A job whose item names a model another agent of the role holds first, on a login resting at its limit, goes out
-// on its own agent's road for that model from its first turn, with no line of moving and no handoff: the item's model
+// on its own agent's road for that model from its first send, with no line of moving and no handoff: the item's model
 // is read off the role's first agent by name, whose login need not be the job's own agent's (docs/role-agents.md,
 // 「An agent's roads」).
 #[tokio::test(flavor = "multi_thread")]
@@ -1625,12 +1625,12 @@ async fn a_job_goes_out_first_on_its_own_agent_s_road_for_its_item_s_model() {
     .await;
 
   let mut carrier = Ends {
-    ends: VecDeque::from([TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
   carry_job(&ground, &job(), &mut carrier).await.unwrap().expect("an end");
 
-  let (taken, _, prompt) = &carrier.turns[0];
+  let (taken, _, prompt) = &carrier.sends[0];
 
   assert_eq!(
     taken.account.as_deref(),
@@ -1642,10 +1642,10 @@ async fn a_job_goes_out_first_on_its_own_agent_s_road_for_its_item_s_model() {
 }
 
 // A job that moved onto its agent's fallback road stands on it to its end: where the road it left is the same
-// provider and model on another login, still resting at its limit, the job's next turn goes out on the fallback's
+// provider and model on another login, still resting at its limit, the job's next send goes out on the fallback's
 // login again, with no second handoff and no second line of moving (docs/role-agents.md, 「An agent's roads」).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_on_its_agent_s_fallback_login_goes_out_on_it_again_on_its_next_turn() {
+async fn a_job_on_its_agent_s_fallback_login_goes_out_on_it_again_on_its_next_send() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
@@ -1685,36 +1685,36 @@ async fn a_job_on_its_agent_s_fallback_login_goes_out_on_it_again_on_its_next_tu
     .await;
 
   let mut first = Ends {
-    ends: VecDeque::from([TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
   carry_job(&ground, &job(), &mut first).await.unwrap().expect("an end");
 
   assert_eq!(
-    first.turns[0].0.account.as_deref(),
+    first.sends[0].0.account.as_deref(),
     Some("second"),
-    "the first turn moved onto the fallback"
+    "the first send moved onto the fallback"
   );
-  assert!(first.turns[0].2.contains("fallback road"), "{}", first.turns[0].2);
+  assert!(first.sends[0].2.contains("fallback road"), "{}", first.sends[0].2);
 
   let mut next = Ends {
-    ends: VecDeque::from([TurnEnd::answered("job-7", "Done again.")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::answered("job-7", "Done again.")]),
+    sends: vec![],
   };
   carry_job(&ground, &job(), &mut next).await.unwrap().expect("an end");
 
-  let (taken, _, prompt) = &next.turns[0];
+  let (taken, _, prompt) = &next.sends[0];
 
   assert_eq!(taken.account.as_deref(), Some("second"), "the job stays on the login it moved onto");
   assert!(!prompt.contains("## The last session's handoff"), "no second handoff: {prompt}");
   assert!(!prompt.contains("fallback road"), "no second line of moving: {prompt}");
 }
 
-// A turn its provider refused for the credit spent — the Anthropic API's words, with no status — moves the job onto
-// its agent's fallback road for the turn after it, opening on the handoff, and the job goes on there to its end
+// A send its provider refused for the credit spent — the Anthropic API's words, with no status — moves the job onto
+// its agent's fallback road for the send after it, opening on the handoff, and the job goes on there to its end
 // (docs/role-agents.md, 「An agent's fallback roads」).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_whose_turn_its_provider_refused_for_spent_credit_goes_on_on_its_agent_s_fallback() {
+async fn a_job_whose_send_its_provider_refused_for_spent_credit_goes_on_on_its_agent_s_fallback() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
@@ -1746,21 +1746,21 @@ async fn a_job_whose_turn_its_provider_refused_for_spent_credit_goes_on_on_its_a
 
   let mut carrier = Ends {
     ends: VecDeque::from([
-      TurnEnd::failed("job-7", "Credit balance is too low", None),
-      TurnEnd::answered("job-7", "Done."),
+      SendEnd::failed("job-7", "Credit balance is too low", None),
+      SendEnd::answered("job-7", "Done."),
     ]),
-    turns: vec![],
+    sends: vec![],
   };
   let ended = carry_job(&ground, &job(), &mut carrier).await.unwrap().expect("an end");
 
-  assert_eq!(carrier.turns.len(), 2, "the refused turn, then one on the fallback");
-  assert_eq!(carrier.turns[0].0.provider, "deepseek");
+  assert_eq!(carrier.sends.len(), 2, "the refused send, then one on the fallback");
+  assert_eq!(carrier.sends[0].0.provider, "deepseek");
   assert_eq!(
-    (carrier.turns[1].0.provider.as_str(), carrier.turns[1].0.model.as_str()),
+    (carrier.sends[1].0.provider.as_str(), carrier.sends[1].0.model.as_str()),
     ("claude-code", "claude-opus-4-6")
   );
-  assert!(carrier.turns[1].2.contains("## The last session's handoff"), "{}", carrier.turns[1].2);
-  assert_eq!(ended.0, "ended", "the job ends as its turn on the fallback did");
+  assert!(carrier.sends[1].2.contains("## The last session's handoff"), "{}", carrier.sends[1].2);
+  assert_eq!(ended.0, "ended", "the job ends as its send on the fallback did");
   let kept = store::one(scratch.db(), r#"SELECT "roads" FROM "jobs" WHERE "id" = 7"#, vec![])
     .await
     .unwrap()
@@ -1776,7 +1776,7 @@ async fn a_job_whose_turn_its_provider_refused_for_spent_credit_goes_on_on_its_a
   assert!(ended.2.as_deref().is_some_and(|report| report.contains("Done.")), "{:?}", ended.2);
 }
 
-// A job whose turn on the fallback road it moved onto ends on a question nobody is coming to answer is not ended:
+// A job whose send on the fallback road it moved onto ends on a question nobody is coming to answer is not ended:
 // it leaves that road, waits for its agent's first road held with the road wait while that road rests, and goes
 // out on it once it reopens, opening on the handoff (docs/role-agents.md, 「An agent's roads」).
 #[tokio::test(flavor = "multi_thread")]
@@ -1820,13 +1820,13 @@ async fn a_job_its_fallback_road_cannot_carry_waits_for_its_first_road_and_goes_
 
   let mut carrier = Ends {
     ends: VecDeque::from([
-      TurnEnd {
+      SendEnd {
         failure: Some(Failure::Person),
-        ..TurnEnd::of("job-7", agent_session::Outcome::Blocked)
+        ..SendEnd::of("job-7", agent_session::Outcome::Blocked)
       },
-      TurnEnd::answered("job-7", "Done."),
+      SendEnd::answered("job-7", "Done."),
     ]),
-    turns: vec![],
+    sends: vec![],
   };
   let reopen = async {
     while job_column(&scratch, "held_kind").await.is_none() {
@@ -1851,18 +1851,18 @@ async fn a_job_its_fallback_road_cannot_carry_waits_for_its_first_road_and_goes_
 
   assert_eq!(held.0.as_deref(), Some("road"), "the job rests on the road wait");
   assert_ne!(held.1.as_deref(), Some("ended"), "the job did not end while it waited");
-  assert_eq!(carrier.turns.len(), 2, "{:?}", carrier.turns);
+  assert_eq!(carrier.sends.len(), 2, "{:?}", carrier.sends);
   assert_eq!(
-    carrier.turns[0].0.account.as_deref(),
+    carrier.sends[0].0.account.as_deref(),
     Some("second"),
-    "the first turn went out on the fallback"
+    "the first send went out on the fallback"
   );
   assert_eq!(
-    carrier.turns[1].0.account.as_deref(),
+    carrier.sends[1].0.account.as_deref(),
     Some("default"),
     "the job went back to its first road"
   );
-  assert!(carrier.turns[1].2.contains("## The last session's handoff"), "{}", carrier.turns[1].2);
+  assert!(carrier.sends[1].2.contains("## The last session's handoff"), "{}", carrier.sends[1].2);
   assert_eq!(outcome, None, "the job ends on its answer, never blocked");
   assert!(report.as_deref().is_some_and(|report| report.contains("Done.")), "{report:?}");
   assert_eq!(
@@ -1910,15 +1910,15 @@ async fn a_job_whose_road_names_a_credential_its_order_keeps_it_off_goes_out_on_
   consumer.answers("order", json!({ "sources": ["personal"] }));
 
   let mut carrier = Ends {
-    ends: VecDeque::from([TurnEnd::answered("job-7", "Done.")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::answered("job-7", "Done.")]),
+    sends: vec![],
   };
   let (state, outcome, report, _) =
     carry_job(&ground, &job(), &mut carrier).await.unwrap().expect("an end");
 
   assert_eq!((state.as_str(), outcome), ("ended", None));
   assert_eq!(
-    carrier.turns.iter().map(|(road, _, _)| road.provider.as_str()).collect::<Vec<_>>(),
+    carrier.sends.iter().map(|(road, _, _)| road.provider.as_str()).collect::<Vec<_>>(),
     vec!["claude-code"],
     "nothing went out on the road naming the organisation's key"
   );
@@ -2056,8 +2056,8 @@ async fn a_person_s_job_goes_out_on_their_organisation_s_login_where_their_own_c
     let ground = standing_naming(&scratch, home.path(), &vars).await;
     let consumer = crate::support::supply::Consumer::stand().await;
     let mut carrier = Ends {
-      ends: VecDeque::from([TurnEnd::answered("job-7", "Done.")]),
-      turns: vec![],
+      ends: VecDeque::from([SendEnd::answered("job-7", "Done.")]),
+      sends: vec![],
     };
 
     // The job's seat is the person's, who holds no login of their own; the seeded login is the unit's on their path.
@@ -2090,16 +2090,16 @@ async fn a_person_s_job_goes_out_on_their_organisation_s_login_where_their_own_c
       let (_, outcome, _, _) = ended.expect("the job ends rather than waits").unwrap().expect("an end");
 
       assert_eq!(
-        carrier.turns.iter().map(|(road, _, _)| road.provider.as_str()).collect::<Vec<_>>(),
+        carrier.sends.iter().map(|(road, _, _)| road.provider.as_str()).collect::<Vec<_>>(),
         ["claude-code"],
         "the unit's login carries the person's job"
       );
-      assert_eq!(outcome, None, "the job went on and answered: {:?}", carrier.turns);
+      assert_eq!(outcome, None, "the job went on and answered: {:?}", carrier.sends);
     } else {
       assert!(
-        carrier.turns.is_empty(),
+        carrier.sends.is_empty(),
         "no login of the person's carries the job: {:?}",
-        carrier.turns
+        carrier.sends
       );
     }
 
@@ -2114,8 +2114,8 @@ async fn a_job_whose_stage_was_asked_to_move_goes_out_on_no_road() {
   let home = tempfile::tempdir().unwrap();
   let ground = standing(&scratch, home.path()).await;
   let mut carrier = Ends {
-    ends: VecDeque::from([TurnEnd::answered("job-7", "done")]),
-    turns: vec![],
+    ends: VecDeque::from([SendEnd::answered("job-7", "done")]),
+    sends: vec![],
   };
 
   agency_server::queue::stops::mark_job_moved(&ground.db, 7, "The owner moved the stage.")
@@ -2124,8 +2124,8 @@ async fn a_job_whose_stage_was_asked_to_move_goes_out_on_no_road() {
 
   let ended = carry_job(&ground, &job(), &mut carrier).await.unwrap();
 
-  assert!(ended.is_none(), "the job is handed back to its turn's end, which hands the stage on");
-  assert!(carrier.turns.is_empty(), "no turn went out");
+  assert!(ended.is_none(), "the job is handed back to its send's end, which hands the stage on");
+  assert!(carrier.sends.is_empty(), "no send went out");
 }
 
 // A job on a Codex seat whose turn meets its login's limit goes out again on the next Codex login of the same road,

@@ -77,7 +77,7 @@ what was asked without becoming a different work, that work is a **new item** ra
 
 ## agency/stop_job
 
-Stops a starting, running or reviewing job. The job's turn is asked to end first; the call answers once it has.
+Stops a starting, running or reviewing job. The job's send is asked to end first; the call answers once it has.
 
 - `reason` (required): one short line, which becomes the job's report.
 - `jobId` or `itemId`: exactly one. `itemId` stops that item's newest starting, running or reviewing job.
@@ -107,10 +107,10 @@ bmo use agency/move_job --json '{"jobId": <id>, "stage": "implementation", "agen
 ```
 
 Answer: `{"jobId", "itemId", "stage", "role", "agent", "model", "previousAgent", "previousModel", "underWay",
-"runningWork"}`. `underWay` says the stage is the one under way. Where it is, and a turn carries it, that turn is
+"runningWork"}`. `underWay` says the stage is the one under way. Where it is, and a send carries it, that send is
 cut at once, with what it did dropped, and `runningWork` is `graceful-resume`: the same stage goes on at the new
-seat right away in a new session opened on the words the cut turn went out with, which carry the last saved
-handoff, in the same checkout and on the same branch, with no new investigation. The call answers as the turn is
+seat right away in a new session opened on the words the cut send went out with, which carry the last saved
+handoff, in the same checkout and on the same branch, with no new investigation. The call answers as the send is
 cut and does not wait for it. A stage not yet under way is asked on the new seat when it comes.
 
 ## agency/review_job
@@ -160,7 +160,7 @@ why.
 | status 422 to a filing | The room's owning service refused it; the `error` sentence says why. |
 | `no-job` | No such job, or no starting or running job of that item; read the item or the job again. |
 | status 409, `job <id> is <state>` | The job already ended or stopped; nothing to stop. |
-| `not-reviewing` | The job is not under review, or a turn the review asked for is still out; wait for the next job-review instruction. |
+| `not-reviewing` | The job is not under review, or a send the review asked for is still out; wait for the next job-review instruction. |
 | `awaits-owner` | The work waits on the owner's question; wait for his answer. |
 | `escalation-early` | Reject with what is to be done instead; escalate only once the work was sent back as often as the sentence names. |
 | `no-item` | No such item is filed; read the queue and name the item again. |

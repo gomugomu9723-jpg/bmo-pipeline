@@ -1,7 +1,7 @@
-//! The runs a turn left open as it ended (docs/run-records.md, 「The run ledger」): a job's run whose job has
-//! ended and the run of a turn agency carries, a chat turn's or a role session's, that no turn kept in flight
-//! carries are closed as cut with a line in their logs saying why; a run whose turn still goes, whatever name the
-//! turn is kept under, a carried run younger than the grace and a run that is neither are left as they stand.
+//! The runs a send left open as it ended (docs/run-records.md, 「The run ledger」): a job's run whose job has
+//! ended and the run of a send agency carries, a chat send's or a role session's, that no send kept in flight
+//! carries are closed as cut with a line in their logs saying why; a run whose send still goes, whatever name the
+//! send is kept under, a carried run younger than the grace and a run that is neither are left as they stand.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use agency_server::Service;
 use agency_server::config::Config;
 use agency_server::places::Ground;
 use agency_server::run_sweep::{CUT, pass};
-use agency_server::{now_ms, turn_pickup};
+use agency_server::{now_ms, run_pickup};
 use harness_providers::Machine;
 
 use crate::support::scratch::Scratch;
@@ -38,7 +38,7 @@ async fn outcome(scratch: &Scratch, id: i64) -> Option<String> {
 }
 
 #[tokio::test]
-async fn a_run_whose_turn_ended_without_closing_it_is_closed_as_cut_and_its_log_says_why() {
+async fn a_run_whose_send_ended_without_closing_it_is_closed_as_cut_and_its_log_says_why() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = ground(&scratch, home.path());
@@ -71,12 +71,11 @@ async fn a_run_whose_turn_ended_without_closing_it_is_closed_as_cut_and_its_log_
     )
     .await;
 
-  // The second chat run's turn is kept in flight: it still goes.
-  turn_pickup::keep(
+  // The second chat run's send is kept in flight: it still goes.
+  run_pickup::keep(
     scratch.db(),
-    &turn_pickup::InFlight {
+    &run_pickup::InFlight {
       session: "chat-agent@-5".into(),
-      turn: 2,
       run: "chat:-5:2".into(),
       key: None,
       agent: "chat-agent".into(),
@@ -89,13 +88,12 @@ async fn a_run_whose_turn_ended_without_closing_it_is_closed_as_cut_and_its_log_
   )
   .await;
 
-  // The second role run's turn is kept in flight under its run's name, which is not the unit its lines stand
+  // The second role run's send is kept in flight under its run's name, which is not the unit its lines stand
   // under.
-  turn_pickup::keep(
+  run_pickup::keep(
     scratch.db(),
-    &turn_pickup::InFlight {
+    &run_pickup::InFlight {
       session: "helper@run:1".into(),
-      turn: 3,
       run: "helper-9".into(),
       key: None,
       agent: "helper".into(),
@@ -109,17 +107,17 @@ async fn a_run_whose_turn_ended_without_closing_it_is_closed_as_cut_and_its_log_
   .await;
 
   assert_eq!(pass(&ground, &agency_jobs::Pipeline).await.unwrap(), 3);
-  assert_eq!(outcome(&scratch, 1).await.as_deref(), Some(CUT), "no turn goes under it");
-  assert_eq!(outcome(&scratch, 2).await, None, "its turn is kept in flight");
+  assert_eq!(outcome(&scratch, 1).await.as_deref(), Some(CUT), "no send goes under it");
+  assert_eq!(outcome(&scratch, 2).await, None, "its send is kept in flight");
   assert_eq!(outcome(&scratch, 3).await, None, "younger than the grace");
   assert_eq!(outcome(&scratch, 4).await.as_deref(), Some(CUT), "its job has ended");
   assert_eq!(outcome(&scratch, 5).await, None, "its job still runs");
-  assert_eq!(outcome(&scratch, 8).await.as_deref(), Some(CUT), "no turn of the role's goes under it");
-  assert_eq!(outcome(&scratch, 9).await, None, "the turn kept in flight carries it");
+  assert_eq!(outcome(&scratch, 8).await.as_deref(), Some(CUT), "no send of the role's goes under it");
+  assert_eq!(outcome(&scratch, 9).await, None, "the send kept in flight carries it");
   assert_eq!(
     outcome(&scratch, 6).await,
     None,
-    "a run that is no job's and no turn agency carries is not this sweep's"
+    "a run that is no job's and no send agency carries is not this sweep's"
   );
   assert_eq!(
     outcome(&scratch, 7).await.as_deref(),

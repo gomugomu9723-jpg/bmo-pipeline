@@ -5,8 +5,8 @@
 //! with their lease, a seat's
 //! admission reading its demand as it stands, a seat standing on its caller's own demand with none asked,
 //! one card shared by the runs out at once on a registration, kept for the runs still out when one is
-//! let go and given back, granted or still waiting, once none is; a turn's card wait carried as the
-//! turn's typed state and its job's hold until the grant clears it; and a run sized to the window its card's
+//! let go and given back, granted or still waiting, once none is; a send's card wait carried as the
+//! send's typed state and its job's hold until the grant clears it; and a run sized to the window its card's
 //! instance opened, never to one the registration types.
 
 use std::collections::BTreeMap;
@@ -17,10 +17,10 @@ use std::time::Duration;
 use agency_server::cards::{
   Ask, Asking, CardWait, Gateway, SharedAsk, Sharing, WaitTold, give_back_lease, give_back_left,
   give_back_on, give_back_with_leases, hold_on, holding, only_supervisor_of_room, seat_card_on, share,
-  supervisor_rank, taken_from, terms, until_taken, watch_turn, window,
+  supervisor_rank, taken_from, terms, until_taken, watch_run, window,
 };
 use agency_server::control::registry::{change, registration, view};
-use agency_server::herdr_backend::TurnChanged;
+use agency_server::herdr_backend::SessionChanged;
 use agency_server::order_run::dispatch::{JOB, Request};
 use agency_server::session_output::{OutputWatch, Outputs};
 use agent_session::{SessionId, WaitKind};
@@ -807,7 +807,7 @@ async fn a_seat_s_admission_reads_its_demand_as_it_stands_and_answers_at_once() 
 }
 
 #[tokio::test]
-async fn a_job_s_seat_asks_no_demand_since_each_of_its_turns_holds_its_own() {
+async fn a_job_s_seat_asks_no_demand_since_each_of_its_sends_holds_its_own() {
   let scratch = Scratch::new().await;
   let data = tempfile::tempdir().unwrap();
   let (master, shared) = stand_in(1, true, &key_file(&data)).await;
@@ -908,7 +908,7 @@ fn told_ground(
   )
 }
 
-// A job's row as a launch writes it, its turn going out.
+// A job's row as a launch writes it, its send going out.
 async fn running_job(scratch: &Scratch, id: i64) {
   scratch
     .run(
@@ -927,11 +927,11 @@ async fn held_for(scratch: &Scratch, id: i64) -> Option<String> {
     .and_then(|row| row.try_get::<Option<String>>("", "held_for").ok().flatten())
 }
 
-// A turn waiting for its card carries the wait as its typed state — what it waits for, the card service, the
-// reason as it changes and the moment it began — on its read and in `turn.changed`, its job held with the
+// A send waiting for its card carries the wait as its typed state — what it waits for, the card service, the
+// reason as it changes and the moment it began — on its read and in `session.changed`, its job held with the
 // wait's sentence meanwhile, and the grant clears all three (docs/api.md, 「sessions」).
 #[tokio::test]
-async fn a_turn_s_card_wait_is_its_state_and_its_job_s_hold_until_the_grant_clears_it() {
+async fn a_send_s_card_wait_is_its_state_and_its_job_s_hold_until_the_grant_clears_it() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (peers, vars) = crate::support::peers::stand().await;
@@ -944,17 +944,16 @@ async fn a_turn_s_card_wait_is_its_state_and_its_job_s_hold_until_the_grant_clea
     .items
     .insert(40, crate::support::peers::item(40, "leased", json!({ "scope": "-400" })));
   let session = SessionId("helper@run:1".into());
-  let mut changed = ground.events.subscribe::<TurnChanged>();
+  let mut changed = ground.events.subscribe::<SessionChanged>();
 
   running_job(&scratch, 7).await;
-  outputs.begun(&session, 3, "job-7");
+  outputs.begun(&session, "job-7");
 
   let mut told = WaitTold {
     ground: &ground,
     shown: Some(OutputWatch {
       outputs: &outputs,
       session: &session,
-      turn: 3,
     }),
     run: "job-7",
     job: Some(7),
@@ -971,7 +970,7 @@ async fn a_turn_s_card_wait_is_its_state_and_its_job_s_hold_until_the_grant_clea
     })
     .await;
 
-  let waiting = outputs.read(&session, Some(3)).unwrap().waiting.expect("the turn waits for its card");
+  let waiting = outputs.read(&session).unwrap().waiting.expect("the send waits for its card");
 
   assert_eq!(
     (waiting.kind, waiting.service.as_str(), waiting.reason.as_str()),
@@ -989,14 +988,14 @@ async fn a_turn_s_card_wait_is_its_state_and_its_job_s_hold_until_the_grant_clea
     })
     .await;
 
-  let moved = outputs.read(&session, Some(3)).unwrap().waiting.unwrap();
+  let moved = outputs.read(&session).unwrap().waiting.unwrap();
 
   assert_eq!(moved.reason, "The engine is starting.");
   assert_eq!(moved.since, waiting.since, "the wait began once, whatever its reason became");
 
   told.cleared().await;
 
-  assert_eq!(outputs.read(&session, Some(3)).unwrap().waiting, None, "the grant clears the wait");
+  assert_eq!(outputs.read(&session).unwrap().waiting, None, "the grant clears the wait");
   assert_eq!(held_for(&scratch, 7).await, None, "and the job's hold");
 
   let mut events = vec![];
@@ -1006,10 +1005,7 @@ async fn a_turn_s_card_wait_is_its_state_and_its_job_s_hold_until_the_grant_clea
   }
 
   assert_eq!(events.len(), 3, "{events:?}");
-  assert_eq!(
-    (events[0].session.as_str(), events[0].turn_id, events[0].run.as_str()),
-    ("helper@run:1", 3, "job-7")
-  );
+  assert_eq!((events[0].session.as_str(), events[0].run.as_str()), ("helper@run:1", "job-7"));
   assert_eq!(
     events[0].waiting.as_ref().map(|wait| wait.reason.as_str()),
     Some("Every card is in use.")
@@ -1030,15 +1026,15 @@ async fn a_turn_s_card_wait_is_its_state_and_its_job_s_hold_until_the_grant_clea
     "{told_orderer:?}"
   );
 
-  // A turn that ends waits for nothing.
+  // A send that ends waits for nothing.
   told
     .waits(&CardWait {
       service: "arena".into(),
       reason: "Every card is in use.".into(),
     })
     .await;
-  outputs.ended(&session, 3);
-  assert_eq!(outputs.read(&session, Some(3)).unwrap().waiting, None);
+  outputs.ended(&session);
+  assert_eq!(outputs.read(&session).unwrap().waiting, None);
 }
 
 #[tokio::test]
@@ -1090,10 +1086,10 @@ async fn a_watch_ends_only_when_the_card_is_taken_or_the_demand_is_gone() {
   tokio::time::sleep(Duration::from_millis(100)).await;
   assert!(!watched.is_finished(), "a card its caller lent is not taken");
 
-  // Taken by the bench: its engine is stopped under the turn, which the watch leaves as it stands.
+  // Taken by the bench: its engine is stopped under the send, which the watch leaves as it stands.
   shared.lock().unwrap().demands.get_mut(&held.demand).unwrap()["taken"] = json!("bench");
   tokio::time::sleep(Duration::from_millis(100)).await;
-  assert!(!watched.is_finished(), "a lower tier's taking stops no turn");
+  assert!(!watched.is_finished(), "a lower tier's taking stops no send");
 
   {
     let demands = &mut shared.lock().unwrap().demands;
@@ -1115,7 +1111,7 @@ async fn a_watch_ends_only_when_the_card_is_taken_or_the_demand_is_gone() {
 }
 
 #[tokio::test]
-async fn a_turns_watch_marks_its_run_once_its_card_is_taken_and_finishes_clean() {
+async fn a_sends_watch_marks_its_run_once_its_card_is_taken_and_finishes_clean() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (master, shared) = stand_in(1, false, &key_file(&home)).await;
@@ -1138,7 +1134,7 @@ async fn a_turns_watch_marks_its_run_once_its_card_is_taken_and_finishes_clean()
   let held = hold_on(scratch.db(), &master, asking("a-holder", Ask::default(), None), &mut quiet)
     .await
     .unwrap();
-  let watching = watch_turn(&ground, &held, "a-run-of-a-watch");
+  let watching = watch_run(&ground, &held, "a-run-of-a-watch");
 
   {
     let demands = &mut shared.lock().unwrap().demands;
@@ -1162,7 +1158,7 @@ async fn a_turns_watch_marks_its_run_once_its_card_is_taken_and_finishes_clean()
     agency_server::queue::cancels::standing_named(scratch.db(), "a-run-of-a-watch")
       .await
       .unwrap(),
-    "the turn is stopped"
+    "the send is stopped"
   );
   watching.finish(&ground).await;
   assert_eq!(taken_from("a-run-of-a-watch").as_deref(), Some("agency a-better-rank"));

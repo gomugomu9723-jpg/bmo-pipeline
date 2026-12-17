@@ -1,4 +1,4 @@
-//! The seats the pipeline's turns go out on: the line of its own process, or agency's slot routes over HTTP
+//! The seats the pipeline's sends go out on: the line of its own process, or agency's slot routes over HTTP
 //! where `AGENCY_JOB_SLOTS=http` asks for them (docs/api.md, 「Sessions」).
 
 use std::sync::{Arc, OnceLock};
@@ -13,13 +13,13 @@ use bmo_agency_client::{
 
 const VARIABLE: &str = "AGENCY_JOB_SLOTS";
 
-/// What the key of a branch's slot request holds, which keeps it apart from those of the job's own line of turns.
+/// What the key of a branch's slot request holds, which keeps it apart from those of the job's own line of sends.
 pub const BRANCH_KEY: &str = "-branch-";
 
 // Filled by the server program's pipeline alone, as it takes up what the last process left.
 static OVER: OnceLock<Arc<AgencySeats>> = OnceLock::new();
 
-/// The line the pipeline's turns ask their seats of.
+/// The line the pipeline's sends ask their seats of.
 pub enum Seats<'a> {
   Here(&'a Ground),
   Over(Arc<AgencySeats>),

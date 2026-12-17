@@ -7,7 +7,7 @@
 //!
 //! The judgement is ordered: where an item's own change stands comes before what a job of it is doing, because a
 //! close's commit is merged while the review that follows it is still going (`docs/job-review.md`, 「The close's
-//! turn」). Nothing here is a sentence of a person's language: the code is kebab-case and the facts are commits,
+//! send」). Nothing here is a sentence of a person's language: the code is kebab-case and the facts are commits,
 //! repositories, stages and moments; the words a person reads are the consumer's.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,7 +17,7 @@ use futures_util::future::join_all;
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 
-use crate::agency::{self, TurnWaits};
+use crate::agency::{self, RunWaits};
 use crate::job_end;
 use crate::job_waits;
 use crate::queue::take;
@@ -62,7 +62,7 @@ pub const WAITING_MODEL: &str = "waiting-model";
 pub const STARTING: &str = "starting";
 /// Its report stands under its orderer's examination.
 pub const REVIEWING: &str = "reviewing";
-/// Its job's turn goes on.
+/// Its job's send goes on.
 pub const WORKING: &str = "working";
 /// In the queue with no job of it under way.
 pub const WAITING: &str = "waiting";
@@ -108,12 +108,12 @@ pub struct Job {
   pub stage: Option<i64>,
   /// What a review under way waits on: `close` or `live`; none at any other moment of the review.
   pub waits: Option<String>,
-  /// Whether the job is held back before a turn goes out, for its agent's seat, a road, its card, its supply,
+  /// Whether the job is held back before a send goes out, for its agent's seat, a road, its card, its supply,
   /// the checkout it is lent or its item's work order.
   pub held: bool,
   /// What that hold names, where the row names a kind: the wait's kind, the one thing it names, and from when.
   pub kind: Option<job_waits::Held>,
-  /// The run its turn goes out under, and the agent whose place runs its background work.
+  /// The run its send goes out under, and the agent whose place runs its background work.
   pub run: Option<String>,
   pub agent: Option<String>,
   /// The queue whose seats the job's stages take.
@@ -121,19 +121,19 @@ pub struct Job {
   /// Whether the job gave its checkout up while the owner's question waits, and that question.
   pub parked: bool,
   pub question: Option<i64>,
-  /// The check the job's report stands before its orderer for, the turn its review has asked for that is going
+  /// The check the job's report stands before its orderer for, the send its review has asked for that is going
   /// out, the supervisor that ordered the item, and the moment the present review wait began.
   pub check: Option<String>,
-  pub turn: Option<String>,
+  pub step: Option<String>,
   pub orderer: Option<String>,
   pub review_since: Option<i64>,
 }
 
 impl Job {
   /// The same job as the reading of what a job waits on wants it.
-  fn waiting(&self, turn_waits: &TurnWaits) -> job_waits::Job {
+  fn waiting(&self, run_waits: &RunWaits) -> job_waits::Job {
     job_waits::Job {
-      turn_wait: self.run.as_deref().and_then(|run| turn_waits.run(run)).cloned(),
+      run_wait: self.run.as_deref().and_then(|run| run_waits.run(run)).cloned(),
       state: self.state.clone(),
       run: self.run.clone(),
       agent: self.agent.clone(),
@@ -143,7 +143,7 @@ impl Job {
       question: self.question,
       check: self.check.clone(),
       owes: self.waits.clone(),
-      turn: self.turn.clone(),
+      step: self.step.clone(),
       orderer: self.orderer.clone(),
       review_since: self.review_since,
     }
@@ -151,7 +151,7 @@ impl Job {
 
   /// Where the wait on its hold leaves its place: a seat or the checkout it works in is `waiting-seat`, its
   /// engine or the supply it runs on is `waiting-model`, and a work order its own launch is still reading is its
-  /// start. Once its turn is out a work order is a wait no place names, so the place stays its job's own work and
+  /// start. Once its send is out a work order is a wait no place names, so the place stays its job's own work and
   /// `jobWaiting` says what it stands on. A hold naming no kind, and a kind that tells no place of its own, leave
   /// the reading of the job's own state to say it.
   fn held_place(&self) -> Option<&'static str> {
@@ -173,7 +173,7 @@ struct Page<'a> {
   marks: &'a crate::job_checks::Marks,
   checkouts: &'a BTreeMap<String, PathBuf>,
   named: Named<'a>,
-  turn_waits: &'a TurnWaits,
+  run_waits: &'a RunWaits,
   at: i64,
 }
 
@@ -185,7 +185,7 @@ pub struct Standing {
   /// The job of the item under way, the newest where more than one stands.
   pub job: Option<Job>,
   /// Whether agency's own store answered the jobs at all. Where it did not, no job of any item is known, and a
-  /// place that turns on one says `unread` rather than the `waiting` an absent job would answer.
+  /// place that depends on one says `unread` rather than the `waiting` an absent job would answer.
   pub jobs_read: bool,
   /// The repository whose deployment run carries one of the item's waiting commits, where one is under way.
   pub deploying: Option<String>,
@@ -412,8 +412,8 @@ fn judge(
   (job_of(item, standing), None)
 }
 
-/// The job of the item under way, and the queue's waiting where none is: a job held back before a turn goes out
-/// waits for the seat or the checkout it works in, or for the engine or the supply its turn runs on, and where the
+/// The job of the item under way, and the queue's waiting where none is: a job held back before a send goes out
+/// waits for the seat or the checkout it works in, or for the engine or the supply its send runs on, and where the
 /// hold names no kind it waits for its agent's seat while it is still being launched and for a road once it runs;
 /// a job at or past the stage its plan marks as worked on the live system is worked there, on the running system.
 /// An item with no job under way waits, its lease notwithstanding: a launch leases its item before agency writes
@@ -549,12 +549,12 @@ pub async fn read(ground: &Ground, items: &[i64]) -> Value {
   let jobs = under_way.unwrap_or_default();
   let named = named_items(service.as_ref(), &held).await;
   let marks = crate::job_checks::Marks::read(&ground.db).await;
-  let turn_waits = agency::waits_told().await;
+  let run_waits = agency::waits_told().await;
   let page = Page {
     marks: &marks,
     checkouts: &checkouts,
     named: Named::Gathered(named.as_ref()),
-    turn_waits: &turn_waits,
+    run_waits: &run_waits,
     at: read_at,
   };
 
@@ -653,7 +653,7 @@ async fn standing(
     .filter(|said| !said.is_empty())
     .map(str::to_owned)
     .or_else(|| ended.and_then(|ends| ends.get(&item)).map(|state| job_end::reason_of(state).to_owned()));
-  let waiting = job.and_then(|job| job_waits::read(&job.waiting(page.turn_waits)));
+  let waiting = job.and_then(|job| job_waits::read(&job.waiting(page.run_waits)));
   let stalled = job.and_then(|_| page.marks.stalled.get(&item).copied());
   let looping = job.and_then(|_| page.marks.looping.get(&item).cloned());
 
@@ -780,7 +780,7 @@ async fn under_ways(db: &DatabaseConnection, items: &[i64]) -> Option<BTreeMap<i
               parked: row.try_get("", "review_parked").ok().unwrap_or(false),
               question: row.try_get("", "review_question").ok().flatten(),
               check: row.try_get("", "review_check").ok().flatten(),
-              turn: row.try_get("", "review_turn").ok().flatten(),
+              step: row.try_get("", "review_step").ok().flatten(),
               orderer: row.try_get("", "orderer").ok().flatten(),
               review_since: row.try_get("", "review_since").ok().flatten(),
             },

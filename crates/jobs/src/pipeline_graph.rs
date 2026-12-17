@@ -175,7 +175,7 @@ pub struct Slot<'a> {
   pub part: usize,
 }
 
-/// The places of a plan of `count` stages. Repeated nodes that follow one another take turns: each round of them
+/// The places of a plan of `count` stages. Repeated nodes that follow one another alternate: each round of them
 /// runs every one of the group once, in the order they stand, and a plan has as many rounds as the places the other
 /// nodes leave allow, one at least. A plan shorter than the line ends where its count does.
 pub fn layout(pipeline: &Pipeline, count: usize) -> Vec<Slot<'_>> {
@@ -208,7 +208,7 @@ pub fn slot_at(pipeline: &Pipeline, stage: i64, count: usize) -> Option<Slot<'_>
   layout(pipeline, count.max(1)).get(at).copied()
 }
 
-/// The node whose seat stage `stage` of a plan of `count` stages runs its turns on; none where no node does.
+/// The node whose seat stage `stage` of a plan of `count` stages runs its sends on; none where no node does.
 pub fn seat_node_at(pipeline: &Pipeline, stage: i64, count: usize) -> Option<&Node> {
   seat_node(pipeline, &node_at(pipeline, stage, count)?.key)
 }
@@ -544,7 +544,7 @@ fn go_on(pipeline: &Pipeline, progress: &mut Progress, slots: &[Slot], from: &st
   }
 }
 
-// A node of a branch ended on a turn of the job's own, as one put to the supervisor after it failed does: the job
+// A node of a branch ended on a send of the job's own, as one put to the supervisor after it failed does: the job
 // goes past the join where every branch is done, else the branches that were stopped go out again.
 fn meet(pipeline: &Pipeline, progress: &mut Progress, slots: &[Slot], join: &str) -> Next {
   let Some(&at) = slots.iter().find(|slot| slot.node.key == join) else {
@@ -672,9 +672,9 @@ pub fn before<'a>(pipeline: &'a Pipeline, key: &str) -> Option<&'a Node> {
   into(pipeline, key).next().and_then(|edge| pipeline.find(&edge.from))
 }
 
-/// The node whose seat the turns of the node `key` run on: a work or check node, or an instruction node that names
+/// The node whose seat the sends of the node `key` run on: a work or check node, or an instruction node that names
 /// its agent, is its own; a review node, and an instruction node that names none, take the seat of the nearest node
-/// before them that has one. A tool node and a join run no turn, so none stands for them, and none is found where
+/// before them that has one. A tool node and a join run no send, so none stands for them, and none is found where
 /// no node before has a seat.
 pub fn seat_node<'a>(pipeline: &'a Pipeline, key: &str) -> Option<&'a Node> {
   let mut at = pipeline.find(key)?;
@@ -895,7 +895,7 @@ fn check_review(pipeline: &Pipeline, review: &Node) -> Result<(), String> {
 }
 
 // Why a node's own agent cannot be taken: it names a reference and declares one, declares one with a part missing,
-// or is a join, which runs no turn.
+// or is a join, which runs no send.
 fn check_agents(pipeline: &Pipeline) -> Result<(), String> {
   let name = &pipeline.name;
 
@@ -907,7 +907,7 @@ fn check_agents(pipeline: &Pipeline) -> Result<(), String> {
     }
 
     if node.kind == NodeKind::Join && (node.seat.is_some() || node.declare.is_some()) {
-      return Err(format!("pipeline {name} has join {key} naming an agent, and a join runs no turn"));
+      return Err(format!("pipeline {name} has join {key} naming an agent, and a join runs no send"));
     }
 
     if matches!(node.kind, NodeKind::Tool | NodeKind::Review)

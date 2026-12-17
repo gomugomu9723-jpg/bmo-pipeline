@@ -155,7 +155,7 @@ pub async fn owned_machine_login(db: &DatabaseConnection, home: &std::path::Path
 }
 
 /// A seat named as a test's sessions name their agent, of the role it names, and the seeded Claude login, both the
-/// test's person's: a session's turns walk its agent's owner's logins, and a run no one stands behind goes out on
+/// test's person's: a session's sends walk its agent's owner's logins, and a run no one stands behind goes out on
 /// none (docs/supply.md, 「Who owns a login」).
 pub async fn owned_session_agent(db: &DatabaseConnection, name: &str, role: &str) {
   own_seeded_login(db).await;
@@ -228,7 +228,7 @@ pub async fn seeded_with(
   ground
 }
 
-/// A seat asked of the role's line, waited on with a bound: the line lets a job's turn in whenever its agent
+/// A seat asked of the role's line, waited on with a bound: the line lets a job's send in whenever its agent
 /// comes free, however long that takes, so a test that asks for one would otherwise stand there for good when a
 /// seat never opens (`CLAUDE.md`, 「A test takes down every process it starts」).
 pub async fn let_in_seat(

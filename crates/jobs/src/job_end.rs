@@ -6,7 +6,7 @@
 //! back where it was stopped, so the item is open again for a rerun; and the item told, at this moment, why it
 //! waits, kept under its `wait-reason` label on either road the end takes. A run's end is written where the run
 //! ends, so neither the room's session being replaced nor the harness that launched the job being gone loses
-//! it: the outbox keeps the notice until the receiver takes it, and the receiver keeps it until a turn does.
+//! it: the outbox keeps the notice until the receiver takes it, and the receiver keeps it until a send does.
 
 use std::collections::BTreeMap;
 
@@ -176,7 +176,7 @@ async fn return_lease(vars: &BTreeMap<String, String>, member: &Value) {
   }
 }
 
-/// The job's report owed to the item's orderer: an instruction that waits in the receiver for the next turn,
+/// The job's report owed to the item's orderer: an instruction that waits in the receiver for the next send,
 /// naming the item and carrying the report whole, with what the orderer's brain holds about the item, in the room
 /// the item was asked in, else in the private room of the account whose supervisor ordered it; and a failure in a
 /// room other than that account's own owed to that account as well. Once both rows are written the job's end is
@@ -288,7 +288,7 @@ fn id_of(member: &Value) -> i64 {
 }
 
 /// What the room's supervisor is told: the item and how the job ended, `done` for a job that ended and `stopped`
-/// for one stopped, else its state and its outcome, and why its turn ended short where a code was kept
+/// for one stopped, else its state and its outcome, and why its send ended short where a code was kept
 /// (docs/api.md, 「assignments and jobs」). The line carries no report and no lease: the report is read with the
 /// job's record and the lease with the item (docs/job-review.md, 「The job's end」).
 pub fn order(member: &Value) -> String {
@@ -303,7 +303,7 @@ pub fn order(member: &Value) -> String {
     (state, None) => state.to_owned(),
   };
 
-  // Why its turn ended short, as a code, where one was kept (docs/api.md, 「assignments and jobs」).
+  // Why its send ended short, as a code, where one was kept (docs/api.md, 「assignments and jobs」).
   match member["endCause"].as_str().filter(|cause| !cause.is_empty()) {
     Some(cause) => format!("Job#{item} {ended}: ended short, {cause}"),
     None => format!("Job#{item} {ended}"),

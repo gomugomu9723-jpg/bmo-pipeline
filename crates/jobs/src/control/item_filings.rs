@@ -1,7 +1,7 @@
 //! An item a supervisor files (docs/api.md, 「assignments and jobs」): raised in the job service under the room
 //! the filing names, or in the queue the room's owner answers (「Hook points」), for the account the supervisor is
 //! filed under and as that person's own raise, labelled with the supervisor that filed it, and carrying the words
-//! of the turn that asked as the item's own conversation — the room and the message numbers the ask carries were
+//! of the send that asked as the item's own conversation — the room and the message numbers the ask carries were
 //! read off the run record agency wrote for the calling program, so what the item says of where it was asked, who
 //! asked and in what words is agency's record and none of it the model's to write. Of the three texts an item
 //! holds the model writes two, its goal and where it says one its background, and never a `brief`; the repository
@@ -45,7 +45,7 @@ pub fn assignee_of(ask: &ItemFilingAsk) -> Result<Option<&str>, String> {
 }
 
 /// The item the job service is asked to raise: the ask as it came with its own words — the goal, the background
-/// where it names one, and `conversation` as the caller or the turn's messages gave them — its queue the `place`
+/// where it names one, and `conversation` as the caller or the send's messages gave them — its queue the `place`
 /// the room's owner answered or the ask's own, and its scope that place's or the room the ask names, left out
 /// where neither gives one; its `account` and `ordered-by` labels agency's alone, and its `assigneeName` the
 /// repository it names. A `brief` is written nowhere: an item raised from now holds three texts of its own, and
@@ -116,14 +116,14 @@ pub fn refuse_brief(named: bool) -> Option<Refused> {
       StatusCode::BAD_REQUEST,
       "an item's filing names a `brief`, which nothing writes any more: an item says what its work is to reach in \
        `goal`, what stands around it in `background`, and the words it was asked in stand in `conversation`, which \
-       agency writes from this turn".to_owned(),
+       agency writes from this send".to_owned(),
     )
     .with_code("bad-request")
     .with_recourse(None, Some("File `goal` (and `background` where the goal cannot hold it all).".to_owned()))
   })
 }
 
-/// The words an item was asked in, as the turn that asked said them.
+/// The words an item was asked in, as the send that asked said them.
 ///
 /// Pieces the caller names stand as it gave them. Left to agency, the messages the ask names are read from the
 /// receiver in the room it names, in the order they were numbered, each piece its message's number, its speaker,
@@ -132,7 +132,7 @@ pub fn refuse_brief(named: bool) -> Option<Refused> {
 /// messages, or the receiver gave nothing to read them at, the pieces come back empty, with the sentence saying
 /// which it was where the reading failed: the item is filed either way, and its filer is told
 /// (`docs/api.md`, 「assignments and jobs」).
-pub async fn turn_words(
+pub async fn asked_words(
   vars: &BTreeMap<String, String>,
   named: &[ConversationPiece],
   room: Option<i64>,
@@ -149,7 +149,7 @@ pub async fn turn_words(
   let Some(receiver) = agency_server::outbox::Receiver::of(vars) else {
     return (
       vec![],
-      Some("no receiver is named to read the turn's messages from — set BMO_RECEIVER_URL and BMO_RECEIVER_TOKEN".to_owned()),
+      Some("no receiver is named to read the send's messages from — set BMO_RECEIVER_URL and BMO_RECEIVER_TOKEN".to_owned()),
     );
   };
 
@@ -179,7 +179,7 @@ pub async fn turn_words(
     return (pieces, None);
   }
 
-  let said = format!("the turn's messages were not all read: {}", missed.join("; "));
+  let said = format!("the send's messages were not all read: {}", missed.join("; "));
 
   (if pieces.is_empty() { vec![] } else { pieces }, Some(said))
 }
@@ -265,7 +265,7 @@ impl Route for FileItem {
     // The words the item was asked in are read before it is raised, so the item stands with them or is filed
     // without them saying why they did not come.
     let (conversation, words_refused) =
-      turn_words(call.ground().vars(), &ask.conversation, ask.room, &ask.messages).await;
+      asked_words(call.ground().vars(), &ask.conversation, ask.room, &ask.messages).await;
     let raised_from = conversation.is_empty().then(|| ConversationPiece {
       message_id: None,
       speaker_name: ask.agent_name.clone(),

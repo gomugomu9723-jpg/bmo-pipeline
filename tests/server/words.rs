@@ -1,6 +1,6 @@
-//! Words said to a run or a repository's worker (docs/agent-control.md, 「Words that arrive while a turn is
+//! Words said to a run or a repository's worker (docs/agent-control.md, 「Words that arrive while a send is
 //! working」 and 「Words said to a worker」): the body's bounds, who may say, a run that has ended, a run at
-//! rest, a repository no store holds, and a checkout another turn is holding; and what a job's report makes
+//! rest, a repository no store holds, and a checkout another send is holding; and what a job's report makes
 //! of the words its run's log kept.
 
 use serde_json::{Value, json};
@@ -59,14 +59,14 @@ fn a_word_is_one_text_or_one_file_at_least_and_within_the_policys_bounds() {
 }
 
 #[tokio::test]
-async fn a_jobs_report_carries_the_words_said_into_its_turn_and_what_became_of_them() {
+async fn a_jobs_report_carries_the_words_said_into_its_send_and_what_became_of_them() {
   let scratch = Scratch::new().await;
 
   for (kind, text) in [
     ("prompt", "run the tests before you report"),
-    ("note", "The turn took the words."),
+    ("note", "The send took the words."),
     ("prompt", "and say what changed"),
-    ("note", "The turn ended without taking the words."),
+    ("note", "The send ended without taking the words."),
   ] {
     scratch
       .run(
@@ -80,8 +80,8 @@ async fn a_jobs_report_carries_the_words_said_into_its_turn_and_what_became_of_t
   let report = words::report(scratch.db(), 7).await.unwrap().unwrap();
 
   assert!(
-    report.contains("run the tests before you report\n  The turn took the words.")
-      && report.contains("and say what changed\n  The turn ended without taking the words."),
+    report.contains("run the tests before you report\n  The send took the words.")
+      && report.contains("and say what changed\n  The send ended without taking the words."),
     "{report}"
   );
   assert!(
@@ -89,7 +89,7 @@ async fn a_jobs_report_carries_the_words_said_into_its_turn_and_what_became_of_t
       .await
       .unwrap()
       .unwrap()
-      .starts_with("the answer\n\nWords said into this job's turn")
+      .starts_with("the answer\n\nWords said into this job's send")
   );
   assert_eq!(words::with_words(scratch.db(), 8, None).await.unwrap(), None);
 }
@@ -109,7 +109,7 @@ async fn a_word_is_told_in_the_first_report_after_it_and_in_no_later_one() {
   };
 
   said("prompt", "rebase onto main before you close").await;
-  said("note", "The turn took the words.").await;
+  said("note", "The send took the words.").await;
 
   let first = words::with_words(scratch.db(), 9, Some("the report".into())).await.unwrap().unwrap();
 
@@ -135,7 +135,7 @@ async fn a_word_is_told_in_the_first_report_after_it_and_in_no_later_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_runs_session_takes_words_from_the_owner_and_the_supervisor_that_asked_for_it_alone() {
+async fn a_sessions_words_route_takes_words_only_while_a_send_goes_in_it() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let data = home.path().join("data");
@@ -199,32 +199,27 @@ async fn a_runs_session_takes_words_from_the_owner_and_the_supervisor_that_asked
   let session = started["id"].as_str().unwrap().to_owned();
   let path = format!("/sessions/{session}/words");
 
-  // A supervisor that did not ask for the run may not say to it; the one that did, and the owner, may.
-  assert_eq!(
-    post(port, token, &path, json!({ "words": "more", "by": "supervisor-b" })).await.1["code"],
-    json!("not-the-sender")
-  );
-  assert_eq!(
-    post(port, token, &path, json!({ "words": "more", "by": "supervisor-a" })).await.1["code"],
-    json!("no-turn")
-  );
-  assert_eq!(post(port, token, &path, json!({ "words": "more" })).await.1["code"], json!("no-turn"));
+  // A session standing with no send going takes no words, and one no session stands on is unknown.
+  assert_eq!(post(port, token, &path, json!({ "words": "more" })).await.1["code"], json!("no-run"));
 
-  // An empty word is refused before the run is read at all.
-  assert_eq!(post(port, token, &path, json!({ "words": " " })).await.0, 400);
+  // A body naming no words is refused before the run is read at all.
+  assert_eq!(post(port, token, &path, json!({})).await.0, 400);
 
-  // Once the slot is given back the run has ended, and a word said to it reaches no turn.
+  // A session ended takes no words either.
   call(port, token, reqwest::Method::DELETE, &format!("/sessions/{session}"), None).await;
 
   while get(port, token, &format!("/sessions/{session}")).await.0 != 404 {
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
   }
 
-  assert_eq!(post(port, token, &path, json!({ "words": "more" })).await.1["code"], json!("run-ended"));
+  assert_eq!(
+    post(port, token, &path, json!({ "words": "more" })).await.1["code"],
+    json!("unknown-session")
+  );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_repository_s_words_are_the_owners_and_wait_while_another_turn_holds_the_worker() {
+async fn a_repository_s_words_are_the_owners_and_wait_while_another_send_holds_the_worker() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let data = home.path().join("data");
@@ -235,7 +230,7 @@ async fn a_repository_s_words_are_the_owners_and_wait_while_another_turn_holds_t
   std::fs::create_dir_all(&checkout).unwrap();
   repository(scratch.db(), "helper", &checkout.to_string_lossy(), &[]).await;
 
-  // Another turn at the worker holds the lock its own word's turn would take, as a job's turn does.
+  // Another send at the worker holds the lock its own word's send would take, as a job's send does.
   let held = agency_server::places::locks::try_hold(&agency_server::places::locks::agent_lock_path(
     &data,
     &scope_of("helper"),
@@ -246,7 +241,7 @@ async fn a_repository_s_words_are_the_owners_and_wait_while_another_turn_holds_t
   let port = server.port;
   let path = "/repositories/helper/words";
 
-  // The worker's agents stand on Claude Code, the road a word's own turn at the worker stands on.
+  // The worker's agents stand on Claude Code, the road a word's own send at the worker stands on.
   crate::support::rows::seats(scratch.db(), "worker", &[("claude-code", "claude-opus-5")]).await;
 
   assert_eq!(
@@ -263,7 +258,7 @@ async fn a_repository_s_words_are_the_owners_and_wait_while_another_turn_holds_t
   assert_eq!(status, 201, "{said}");
   assert_eq!(said["said"], json!("refused"), "{said}");
   assert!(
-    said["reason"].as_str().unwrap_or_default().contains("another turn works at helper"),
+    said["reason"].as_str().unwrap_or_default().contains("another send works at helper"),
     "{said}"
   );
 

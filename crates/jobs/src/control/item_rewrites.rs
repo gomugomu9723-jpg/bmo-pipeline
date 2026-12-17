@@ -1,5 +1,5 @@
 //! A further instruction put on an item filed already (docs/api.md, 「assignments and jobs」): its own words
-//! rewritten and the words of the turn the instruction arrived in added to its conversation, asked of the job service
+//! rewritten and the words of the send the instruction arrived in added to its conversation, asked of the job service
 //! once. The words a rewrite takes out of the item become one row of its history there, answered
 //! where no job is launched from, and the save stops nothing that runs: what it leaves to the orderer's judgement
 //! is answered with it.
@@ -11,7 +11,7 @@ use policy::fill_marks;
 use policy::job_review::JOB_REVIEW;
 use serde_json::{Value, json};
 
-use crate::control::item_filings::turn_words;
+use crate::control::item_filings::asked_words;
 use agency_server::control::{Call, Refused, Route, answer};
 use agency_server::queue::orderer::JobService;
 
@@ -57,7 +57,7 @@ fn refused(status: u16, answered: &Value, item: i64) -> Refused {
   }
 }
 
-/// The body the job service is asked to save with: the words the instruction names and the pieces this turn added. A
+/// The body the job service is asked to save with: the words the instruction names and the pieces this send added. A
 /// field the instruction leaves out is written nowhere, which is what lets it stand (docs/api.md, 「assignments and
 /// jobs」).
 pub fn save_of(actor: &str, ask: &ItemRewriteAsk, pieces: &[ConversationPiece]) -> Value {
@@ -101,9 +101,9 @@ impl Route for RewriteItem {
 
     let vars = call.ground().vars();
 
-    // The words of this instruction's turn are read before anything is asked, so the item takes them with the
-    // rewrite rather than a later reader guessing which turn asked for it.
-    let (pieces, words_refused) = turn_words(vars, &ask.conversation, ask.room, &ask.messages).await;
+    // The words of this instruction's send are read before anything is asked, so the item takes them with the
+    // rewrite rather than a later reader guessing which send asked for it.
+    let (pieces, words_refused) = asked_words(vars, &ask.conversation, ask.room, &ask.messages).await;
 
     // An instruction that arrived as room words and whose words could not be read has nothing left to save: the
     // item is left standing and the orderer is told which reading failed.

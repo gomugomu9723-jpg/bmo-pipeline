@@ -1,6 +1,6 @@
 //! The job pipeline: a job carried through its stages, from the take of its item to the report its end leaves
-//! (docs/job-review.md). It stands above agency, which carries each of its turns through the session contract and
-//! tells it their moments at hook points (`job_turn`); agency names nothing here.
+//! (docs/job-review.md). It stands above agency, which carries each of its sends through the session contract and
+//! tells it their moments at hook points (`job_moments`); agency names nothing here.
 
 pub mod after_work;
 pub mod agency;
@@ -13,13 +13,13 @@ pub mod job_checks;
 pub mod job_end;
 pub mod job_handoff;
 pub mod job_leases;
+pub mod job_moments;
 pub mod job_notices;
 pub mod job_review;
 pub mod job_review_moves;
 pub mod job_rows;
 pub mod job_run_failing;
 pub mod job_stall;
-pub mod job_turn;
 pub mod job_waits;
 pub mod job_wake;
 pub mod job_words;
@@ -63,9 +63,9 @@ pub mod watches {
   pub mod deploy_flush;
   pub mod deploy_stalls;
   pub mod job_events;
-  pub mod machine_turn;
   pub mod notices_owed;
   pub mod queue_idle;
+  pub mod resting;
 }
 
 use std::sync::Arc;
@@ -82,7 +82,7 @@ pub struct Pipeline;
 
 impl Above for Pipeline {
   fn stand(&self, ground: &Arc<Ground>) {
-    job_turn::wire(ground);
+    job_moments::wire(ground);
   }
 
   fn take_up<'a>(&'a self, ground: &'a Arc<Ground>, front: &'a Arc<Front>) -> Asked<'a> {

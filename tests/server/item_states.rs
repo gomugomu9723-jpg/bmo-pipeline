@@ -53,13 +53,13 @@ fn job(id: i64, state: &str, stages: i64, stage: Option<i64>) -> Job {
     parked: false,
     question: None,
     check: None,
-    turn: None,
+    step: None,
     orderer: None,
     review_since: None,
   }
 }
 
-/// The job of an item under way that is held back before a turn goes out, naming no kind: what a hold written
+/// The job of an item under way that is held back before a send goes out, naming no kind: what a hold written
 /// before a hold named its kind reads as, told by the job's own state alone.
 fn held_job(id: i64, state: &str) -> Job {
   Job {
@@ -68,7 +68,7 @@ fn held_job(id: i64, state: &str) -> Job {
   }
 }
 
-/// The job of an item under way held back before a turn goes out for the wait `kind` names, naming the one thing
+/// The job of an item under way held back before a send goes out for the wait `kind` names, naming the one thing
 /// that kind names and standing there since `since`.
 fn held_for(id: i64, state: &str, kind: &str, named: Option<&str>, since: i64) -> Job {
   Job {
@@ -290,7 +290,7 @@ fn every_place_of_the_road_answers_its_own_code() {
       vec![],
     ),
     (
-      "its job's turn goes on",
+      "its job's send goes on",
       "working",
       {
         let mut standing = read(item(19, "leased", json!({})));
@@ -482,7 +482,7 @@ fn where_the_change_stands_comes_before_what_the_job_is_doing() {
   assert_eq!(
     opening["job"],
     Value::from(90),
-    "the close's turn is the job's own, and is named beside it"
+    "the close's send is the job's own, and is named beside it"
   );
 }
 
@@ -679,7 +679,7 @@ fn the_two_waits_a_seat_is_short_of_are_both_told_as_waiting_for_the_seat() {
 }
 
 #[test]
-fn a_hold_on_the_engine_its_turn_runs_on_waits_for_its_model_whatever_it_waits_behind() {
+fn a_hold_on_the_engine_its_send_runs_on_waits_for_its_model_whatever_it_waits_behind() {
   for kind in ["road", "supply", "card"] {
     let wait = job_waits::Waiting {
       kind,
@@ -795,7 +795,7 @@ fn a_rejected_review_waiting_for_the_seat_of_its_rework_is_waiting_for_that_seat
     Standing {
       item: Some(item(7, "open", json!({}))),
       job: Some(Job {
-        turn: Some("work".to_owned()),
+        step: Some("work".to_owned()),
         check: Some("promises".to_owned()),
         review_since: Some(500),
         ..held_for(31, "reviewing", "seat", Some("coder"), 700)

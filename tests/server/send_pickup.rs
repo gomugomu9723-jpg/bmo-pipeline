@@ -1,21 +1,21 @@
-//! A turn in flight across agency's own restart, picked up again (docs/sessions.md, 「A restart hands the
-//! session over」): a job whose turn ended in its program's record after the process that sent it went away
-//! ends with its report rather than stopped, a chat turn's end reaches its caller under its own id with its
-//! run closed, a turn its program is still working on is waited on, and one no record names ends failed; a
-//! job's turn adopted at start stands as seen, its slot kept while it goes and given back as it ends; a job's
-//! turn on a thrown-away session is read from that session's place, which the sweep at start keeps while the
-//! turn goes on and which is ended with the turn, while a job's turn no record names is reaped as before; a
-//! turn on a Claude Code pane, which keeps no record of agency's, is read from the place's run, the hooks'
-//! calls and the session's transcript, a job's and a role session's alike; and a job's turn sent on
+//! A send in flight across agency's own restart, picked up again (docs/sessions.md, 「A restart hands the
+//! session over」): a job whose send ended in its program's record after the process that sent it went away
+//! ends with its report rather than stopped, a chat send's end reaches its caller under its own run with its
+//! run closed, a send its program is still working on is waited on, and one no record names ends failed; a
+//! job's send adopted at start stands as seen, its slot kept while it goes and given back as it ends; a job's
+//! send on a thrown-away session is read from that session's place, which the sweep at start keeps while the
+//! send goes on and which is ended with the send, while a job's send no record names is reaped as before; a
+//! send on a Claude Code pane, which keeps no record of agency's, is read from the place's run, the hooks'
+//! calls and the session's transcript, a job's and a role session's alike; and a job's send put on
 //! a thrown-away session is kept in flight while it goes, whatever run the worker's own place holds, so the
-//! start after its process went away adopts the job from the row its launch wrote; a job's turn in a pane
+//! start after its process went away adopts the job from the row its launch wrote; a job's send in a pane
 //! of its own, which no place stands for, keeps its row through every periodic pass while its round goes
-//! on and is adopted at start through its execution's liveness row, ending with its round; a job's turn
+//! on and is adopted at start through its execution's liveness row, ending with its round; a job's send
 //! read in its hooks' place has the pane of its own it went out in closed once its end is handed back, goes on
 //! across the restart while the program of that pane runs though the place records none, and, where that
 //! program did not outlive the restart, is let go and its job goes out again on the session the program
-//! worked in. A job's turn whose end is handed back keeps that session for its review's next turn, whether the
-//! turn answered or ended failed.
+//! worked in. A job's send whose end is handed back keeps that session for its review's next send, whether the
+//! send answered or ended failed.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,12 +24,12 @@ use agency_jobs::control::work::reap_stale;
 use agency_jobs::sessions::JobSessions;
 use agency_server::Service;
 use agency_server::config::Config;
-use agency_server::herdr_backend::TurnEnded;
+use agency_server::herdr_backend::SessionChanged;
 use agency_server::lines::place::Place;
 use agency_server::now_ms;
 use agency_server::order_run::dispatch;
 use agency_server::places::Ground;
-use agency_server::turn_pickup::*;
+use agency_server::run_pickup::*;
 use harness_providers::Machine;
 use serde_json::json;
 
@@ -69,7 +69,7 @@ fn append(place: &Place, line: serde_json::Value) {
 fn started(place: &Place, id: &str, name: &str) {
   append(
     place,
-    json!({ "kind": "start", "id": id, "name": name, "title": "a turn", "at": 1, "typed": false }),
+    json!({ "kind": "start", "id": id, "name": name, "title": "a send", "at": 1, "typed": false }),
   );
 }
 
@@ -85,14 +85,12 @@ fn answered(place: &Place, id: &str, text: &str) {
 fn in_flight(
   run: &str,
   agent: &str,
-  turn: i64,
   chat_id: Option<i64>,
   ledger: Option<i64>,
   job: Option<i64>,
 ) -> InFlight {
   InFlight {
     session: format!("{agent}@worker"),
-    turn,
     run: run.to_owned(),
     key: None,
     agent: agent.to_owned(),
@@ -105,12 +103,12 @@ fn in_flight(
 }
 
 #[test]
-fn a_kept_turn_stands_as_its_programs_record_says() {
+fn a_kept_send_stands_as_its_programs_record_says() {
   let data = tempfile::tempdir().unwrap();
   let place = Place::of(data.path(), "agent-a");
-  let turn = in_flight("chat:5:1", "agent-a", 1, Some(5), None, None);
+  let send = in_flight("chat:5:1", "agent-a", Some(5), None, None);
 
-  assert_eq!(standing(&place, &turn), Standing::Lost, "no record names it");
+  assert_eq!(standing(&place, &send), Standing::Lost, "no record names it");
 
   std::fs::create_dir_all(place.path.join("inbox")).unwrap();
   std::fs::write(
@@ -118,16 +116,16 @@ fn a_kept_turn_stands_as_its_programs_record_says() {
     json!({ "id": "t", "name": "chat:5:1" }).to_string(),
   )
   .unwrap();
-  assert_eq!(standing(&place, &turn), Standing::Going, "it waits in the inbox");
+  assert_eq!(standing(&place, &send), Standing::Going, "it waits in the inbox");
 
   std::fs::remove_file(place.path.join("inbox/000-t.json")).unwrap();
   started(&place, "t", "chat:5:1");
-  assert_eq!(standing(&place, &turn), Standing::Going, "the program works on it");
+  assert_eq!(standing(&place, &send), Standing::Going, "the program works on it");
 
   append(&place, json!({ "kind": "progress", "id": "t", "phase": "tool" }));
   answered(&place, "t", "the answer");
 
-  match standing(&place, &turn) {
+  match standing(&place, &send) {
     Standing::Ended(Came::Answered(reply)) => {
       assert_eq!(reply.text, "the answer");
       assert_eq!(reply.mode, "deepseek");
@@ -135,16 +133,16 @@ fn a_kept_turn_stands_as_its_programs_record_says() {
     other => panic!("{other:?}"),
   }
 
-  // A later turn under another name does not hide this one's end.
+  // A later send under another name does not hide this one's end.
   started(&place, "u", "chat:5:2");
-  assert!(matches!(standing(&place, &turn), Standing::Ended(Came::Answered(_))));
+  assert!(matches!(standing(&place, &send), Standing::Ended(Came::Answered(_))));
 }
 
-// A node checkout's kept turn ran in a thrown-away session `base@node@run:<n>`, whose name holds an `@` of
-// its own: its place is read from the last one, so the turn is adopted from the run's place and not from the
-// checkout agent's own. A worker's turn of the same checkout, no thrown-away session, still stands for the agent.
+// A node checkout's kept send ran in a thrown-away session `base@node@run:<n>`, whose name holds an `@` of
+// its own: its place is read from the last one, so the send is adopted from the run's place and not from the
+// checkout agent's own. A worker's send of the same checkout, no thrown-away session, still stands for the agent.
 #[test]
-fn a_kept_turn_on_a_node_checkouts_thrown_away_session_is_read_from_its_place() {
+fn a_kept_send_on_a_node_checkouts_thrown_away_session_is_read_from_its_place() {
   let data = tempfile::tempdir().unwrap();
   let checkout = "bmo-agency@node-1";
   let apart = agent_session::SessionId(format!("{checkout}@run:5"));
@@ -156,25 +154,25 @@ fn a_kept_turn_on_a_node_checkouts_thrown_away_session_is_read_from_its_place() 
 
   let kept = InFlight {
     session: apart.0.clone(),
-    ..in_flight("job-9", checkout, 61, Some(7), None, Some(9))
+    ..in_flight("job-9", checkout, Some(7), None, Some(9))
   };
 
   assert_eq!(
     place_name_of(data.path(), &kept),
     agency_server::apart_places::place_name(&apart),
-    "the kept turn is named by its thrown-away session's place"
+    "the kept send is named by its thrown-away session's place"
   );
 
   let worker = InFlight {
     session: format!("{checkout}@worker"),
-    ..in_flight("job-9", checkout, 61, Some(7), None, Some(9))
+    ..in_flight("job-9", checkout, Some(7), None, Some(9))
   };
 
-  assert_eq!(place_name_of(data.path(), &worker), checkout, "a worker's turn stands for its agent");
+  assert_eq!(place_name_of(data.path(), &worker), checkout, "a worker's send stands for its agent");
 }
 
 #[test]
-fn a_turn_put_in_after_others_under_the_same_name_stands_as_its_own_lines_say() {
+fn a_send_put_in_after_others_under_the_same_name_stands_as_its_own_lines_say() {
   let data = tempfile::tempdir().unwrap();
   let place = Place::of(data.path(), "search-9-rounds");
 
@@ -207,7 +205,7 @@ fn a_turn_put_in_after_others_under_the_same_name_stands_as_its_own_lines_say() 
 }
 
 #[tokio::test]
-async fn a_job_whose_turn_ended_after_the_restart_ends_with_its_report_and_a_chat_turn_reaches_its_caller()
+async fn a_job_whose_send_ended_after_the_restart_ends_with_its_report_and_a_chat_send_reaches_its_caller()
 {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
@@ -215,7 +213,7 @@ async fn a_job_whose_turn_ended_after_the_restart_ends_with_its_report_and_a_cha
   let old = now_ms() - 20 * 60 * 1000;
   let worker = Place::of(&ground.roots.data, "worker-a");
   let chat = Place::of(&ground.roots.data, "agent-a");
-  let mut ended = ground.events.subscribe::<TurnEnded>();
+  let mut ended = ground.events.subscribe::<SessionChanged>();
 
   crate::support::rows::repository(scratch.db(), "worker-a", "/checkouts/worker-a", &[]).await;
   scratch
@@ -248,7 +246,7 @@ async fn a_job_whose_turn_ended_after_the_restart_ends_with_its_report_and_a_cha
         json!({
           "id": "job-execution", "agent": "worker-a", "line": "worker", "provider": "deepseek",
           "state": "running", "startedAt": old, "endedAt": null,
-          "inboxTurn": { "id": "j", "name": "job-6" },
+          "inboxSend": { "id": "j", "name": "job-6" },
         })
         .to_string()
         .into(),
@@ -263,12 +261,12 @@ async fn a_job_whose_turn_ended_after_the_restart_ends_with_its_report_and_a_cha
     .try_get::<i64>("", "id")
     .unwrap();
 
-  keep(scratch.db(), &in_flight("job-6", "worker-a", 41, Some(7), None, Some(job_id))).await;
+  keep(scratch.db(), &in_flight("job-6", "worker-a", Some(7), None, Some(job_id))).await;
   keep(
     scratch.db(),
     &InFlight {
       session: "agent-a".into(),
-      ..in_flight("chat:5:1", "agent-a", 42, Some(5), Some(601), None)
+      ..in_flight("chat:5:1", "agent-a", Some(5), Some(601), None)
     },
   )
   .await;
@@ -277,7 +275,7 @@ async fn a_job_whose_turn_ended_after_the_restart_ends_with_its_report_and_a_cha
   started(&chat, "c", "chat:5:1");
   answered(&chat, "c", "The room's answer.");
 
-  // The pass that ends a job left running leaves one whose turn is kept to the pickup.
+  // The pass that ends a job left running leaves one whose send is kept to the pickup.
   assert_eq!(reap_stale(&ground).await.unwrap(), 0);
   assert_eq!(at_start(&ground).await.unwrap(), 2);
 
@@ -290,7 +288,7 @@ async fn a_job_whose_turn_ended_after_the_restart_ends_with_its_report_and_a_cha
   .unwrap()
   .unwrap();
 
-  // An answered turn puts the job under its review with its report (docs/job-review.md).
+  // An answered send puts the job under its review with its report (docs/job-review.md).
   assert_eq!(job.try_get::<String>("", "state").unwrap(), "reviewing");
   assert_eq!(job.try_get::<Option<String>>("", "outcome").unwrap(), None);
   assert_eq!(job.try_get::<String>("", "report").unwrap(), "The job's report.");
@@ -326,38 +324,40 @@ async fn a_job_whose_turn_ended_after_the_restart_ends_with_its_report_and_a_cha
 
   let mut ends = vec![];
 
-  while let Some(end) = ended.ready() {
-    ends.push((end.session, end.end.turn, end.end.answer));
+  while let Some(changed) = ended.ready() {
+    if let Some(end) = changed.end {
+      ends.push((changed.session, changed.run, end.answer));
+    }
   }
 
   ends.sort();
   assert_eq!(
     ends,
     [
-      ("agent-a".to_owned(), 42, Some("The room's answer.".to_owned())),
-      ("worker-a@worker".to_owned(), 41, Some("The job's report.".to_owned())),
+      ("agent-a".to_owned(), "chat:5:1".to_owned(), Some("The room's answer.".to_owned())),
+      ("worker-a@worker".to_owned(), "job-6".to_owned(), Some("The job's report.".to_owned())),
     ]
   );
   assert!(
-    in_flight_turns(&scratch).await.is_empty(),
-    "no turn stays kept once its end is handed back"
+    in_flight_sends(&scratch).await.is_empty(),
+    "no send stays kept once its end is handed back"
   );
 }
 
-// "a turn that waited for its node's link ends failed at the start, its reason saying so, and its mark goes with it"
+// "a send that waited for its node's link ends failed at the start, its reason saying so, and its mark goes with it"
 #[tokio::test]
-async fn a_turn_that_waited_for_its_node_s_link_ends_failed_at_the_start_saying_so_and_its_mark_goes_with_it()
+async fn a_send_that_waited_for_its_node_s_link_ends_failed_at_the_start_saying_so_and_its_mark_goes_with_it()
  {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = ground(&scratch, home.path());
-  let mut ended = ground.events.subscribe::<TurnEnded>();
+  let mut ended = ground.events.subscribe::<SessionChanged>();
 
   keep(
     scratch.db(),
     &InFlight {
       session: "u7".into(),
-      ..in_flight("chat:7:1", "u7", 71, Some(7), None, None)
+      ..in_flight("chat:7:1", "u7", Some(7), None, None)
     },
   )
   .await;
@@ -366,59 +366,60 @@ async fn a_turn_that_waited_for_its_node_s_link_ends_failed_at_the_start_saying_
   assert_eq!(at_start(&ground).await.unwrap(), 1);
 
   let lost = ended.next().await.unwrap();
+  let lost_end = lost.end.clone().expect("an end");
 
-  assert_eq!((lost.session.as_str(), lost.end.turn), ("u7", 71));
-  assert!(lost.end.answer.is_none(), "{lost:?}");
+  assert_eq!((lost.session.as_str(), lost.run.as_str()), ("u7", "chat:7:1"));
+  assert!(lost_end.answer.is_none(), "{lost:?}");
   assert!(
-    lost.end.reason.as_deref().is_some_and(|why| why.contains("waited for pc-7's link")),
+    lost_end.reason.as_deref().is_some_and(|why| why.contains("waited for pc-7's link")),
     "{lost:?}"
   );
-  assert!(in_flight_turns(&scratch).await.is_empty());
+  assert!(in_flight_sends(&scratch).await.is_empty());
   assert_eq!(node_waited(scratch.db(), "chat:7:1").await, None);
 }
 
-// "a stop from the shell confirms a turn gone only once agency no longer keeps it"
+// "a stop from the shell confirms a send gone only once agency no longer keeps it"
 #[tokio::test]
-async fn a_stop_from_the_shell_confirms_a_turn_gone_only_once_agency_no_longer_keeps_it() {
+async fn a_stop_from_the_shell_confirms_a_send_gone_only_once_agency_no_longer_keeps_it() {
   let scratch = Scratch::new().await;
   let db = scratch.db();
-  let gone = |run| agency_server::verbs::run_stop::turn_gone(db, run, std::time::Duration::ZERO);
+  let gone = |run| agency_server::verbs::run_stop::send_gone(db, run, std::time::Duration::ZERO);
 
-  assert!(gone("chat:7:2").await, "a turn not kept is gone at once");
+  assert!(gone("chat:7:2").await, "a send not kept is gone at once");
 
-  keep(db, &in_flight("chat:7:2", "u7", 72, Some(7), None, None)).await;
+  keep(db, &in_flight("chat:7:2", "u7", Some(7), None, None)).await;
 
   let looking = {
     let db = db.clone();
 
     tokio::spawn(async move {
-      agency_server::verbs::run_stop::turn_gone(&db, "chat:7:2", std::time::Duration::ZERO).await
+      agency_server::verbs::run_stop::send_gone(&db, "chat:7:2", std::time::Duration::ZERO).await
     })
   };
 
-  // The stop looks again and again while the turn is kept, and confirms nothing meanwhile.
+  // The stop looks again and again while the send is kept, and confirms nothing meanwhile.
   for _ in 0..3 {
     assert!(kept(db, "chat:7:2").await);
   }
 
-  assert!(!looking.is_finished(), "a turn still kept is not confirmed gone");
+  assert!(!looking.is_finished(), "a send still kept is not confirmed gone");
 
   forget(db, "chat:7:2", "it ended").await;
 
   assert!(looking.await.unwrap());
 }
 
-async fn in_flight_turns(scratch: &Scratch) -> Vec<InFlight> {
-  agency_server::turn_pickup::in_flight(scratch.db()).await.unwrap()
+async fn in_flight_sends(scratch: &Scratch) -> Vec<InFlight> {
+  agency_server::run_pickup::in_flight(scratch.db()).await.unwrap()
 }
 
 #[tokio::test]
-async fn a_turn_still_working_is_waited_on_and_one_no_record_names_ends_failed() {
+async fn a_send_still_working_is_waited_on_and_one_no_record_names_ends_failed() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = ground(&scratch, home.path());
   let chat = Place::of(&ground.roots.data, "agent-b");
-  let mut ended = ground.events.subscribe::<TurnEnded>();
+  let mut ended = ground.events.subscribe::<SessionChanged>();
   let mut program = std::process::Command::new("sleep").arg("30").spawn().unwrap();
   let identity = agent_host::identity::ProcessIdentity::of(program.id() as i32).unwrap();
 
@@ -434,7 +435,7 @@ async fn a_turn_still_working_is_waited_on_and_one_no_record_names_ends_failed()
     scratch.db(),
     &InFlight {
       session: "agent-b".into(),
-      ..in_flight("chat:5:3", "agent-b", 43, Some(5), None, None)
+      ..in_flight("chat:5:3", "agent-b", Some(5), None, None)
     },
   )
   .await;
@@ -442,7 +443,7 @@ async fn a_turn_still_working_is_waited_on_and_one_no_record_names_ends_failed()
     scratch.db(),
     &InFlight {
       session: "agent-c".into(),
-      ..in_flight("chat:5:4", "agent-c", 44, Some(5), None, None)
+      ..in_flight("chat:5:4", "agent-c", Some(5), None, None)
     },
   )
   .await;
@@ -451,9 +452,10 @@ async fn a_turn_still_working_is_waited_on_and_one_no_record_names_ends_failed()
   assert_eq!(at_start(&ground).await.unwrap(), 2);
 
   let lost = ended.next().await.unwrap();
+  let lost_end = lost.end.clone().expect("an end");
 
-  assert_eq!((lost.session.as_str(), lost.end.turn), ("agent-c", 44));
-  assert!(lost.end.answer.is_none() && lost.end.reason.is_some(), "{lost:?}");
+  assert_eq!((lost.session.as_str(), lost.run.as_str()), ("agent-c", "chat:5:4"));
+  assert!(lost_end.answer.is_none() && lost_end.reason.is_some(), "{lost:?}");
 
   answered(&chat, "w", "Worth the wait.");
 
@@ -461,27 +463,28 @@ async fn a_turn_still_working_is_waited_on_and_one_no_record_names_ends_failed()
     .await
     .unwrap()
     .unwrap();
+  let waited_end = waited.end.clone().expect("an end");
 
-  assert_eq!((waited.session.as_str(), waited.end.turn), ("agent-b", 43));
-  assert_eq!(waited.end.answer.as_deref(), Some("Worth the wait."));
+  assert_eq!((waited.session.as_str(), waited.run.as_str()), ("agent-b", "chat:5:3"));
+  assert_eq!(waited_end.answer.as_deref(), Some("Worth the wait."));
 
   let _ = program.kill();
   let _ = program.wait();
 }
 
 #[tokio::test]
-async fn a_turn_whose_program_died_is_closed_and_its_room_freed() {
+async fn a_send_whose_program_died_is_closed_and_its_room_freed() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = ground(&scratch, home.path());
   let place = Place::of(&ground.roots.data, "agent-dead");
-  let turn = in_flight("chat:7:1", "agent-dead", 7, Some(7), None, None);
-  let mut ended = ground.events.subscribe::<TurnEnded>();
+  let send = in_flight("chat:7:1", "agent-dead", Some(7), None, None);
+  let mut ended = ground.events.subscribe::<SessionChanged>();
 
   std::fs::create_dir_all(&place.path).unwrap();
   std::fs::write(
     place.path.join("run.json"),
-    json!({ "name": "chat:7:1", "title": "a turn", "person": false,
+    json!({ "name": "chat:7:1", "title": "a send", "person": false,
             "startedAt": now_ms() - 1_000, "endedAt": null })
     .to_string(),
   )
@@ -493,7 +496,7 @@ async fn a_turn_whose_program_died_is_closed_and_its_room_freed() {
       json!({
         "id": "dead-execution", "agent": "agent-dead", "line": "chat", "provider": "deepseek",
         "startedAt": now_ms() - 1_000, "endedAt": null,
-        "inboxTurn": { "name": "chat:7:1" },
+        "inboxSend": { "name": "chat:7:1" },
         "resident": { "place": place.path.to_string_lossy(), "pid": 99999999, "birth": "gone" }
       })
       .to_string()
@@ -501,34 +504,35 @@ async fn a_turn_whose_program_died_is_closed_and_its_room_freed() {
     ],
   )
   .await;
-  keep(scratch.db(), &turn).await;
+  keep(scratch.db(), &send).await;
 
   assert_eq!(reap_dead(&ground).await, 1);
-  assert!(in_flight_turns(&scratch).await.is_empty(), "the room's turn is freed");
+  assert!(in_flight_sends(&scratch).await.is_empty(), "the room's send is freed");
   let run = agency_server::door::place_run::read_run(&place.path).unwrap();
   assert!(run.ended_at.is_some(), "the run carries its end");
-  let end = ended.ready().expect("the turn's end is published");
-  assert_eq!(end.session, "agent-dead@worker");
-  assert!(matches!(end.end.outcome, agent_session::Outcome::Failed));
-  assert!(end.end.reason.unwrap_or_default().contains("died silent"));
+  let changed = ended.ready().expect("the send's end is published");
+  let end = changed.end.expect("an end");
+  assert_eq!(changed.session, "agent-dead@worker");
+  assert!(matches!(end.outcome, agent_session::Outcome::Failed));
+  assert!(end.reason.unwrap_or_default().contains("died silent"));
 }
 
-// A turn this process still carries is its own end's to close: its walk goes from one road to the next under
-// the same run, and the place's run ends between them — a failed request ending the first road's turn — while
-// the turn goes on (docs/sessions.md, 「A turn whose program dies」).
+// A send this process still carries is its own end's to close: its walk goes from one road to the next under
+// the same run, and the place's run ends between them — a failed request ending the first road's send — while
+// the send goes on (docs/sessions.md, 「A send whose program dies」).
 #[tokio::test]
-async fn a_turn_this_process_carries_is_left_to_its_own_end_though_its_place_s_run_ended() {
+async fn a_send_this_process_carries_is_left_to_its_own_end_though_its_place_s_run_ended() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = ground(&scratch, home.path());
   let place = Place::of(&ground.roots.data, "agent-walking");
-  let turn = in_flight("chat:8:1", "agent-walking", 8, Some(8), None, None);
-  let mut ended = ground.events.subscribe::<TurnEnded>();
+  let send = in_flight("chat:8:1", "agent-walking", Some(8), None, None);
+  let mut ended = ground.events.subscribe::<SessionChanged>();
 
   agency_server::door::place_run::begin_run(
     &place.path,
     "chat:8:1",
-    "a turn",
+    "a send",
     now_ms() - 1_000,
     Default::default(),
   )
@@ -544,12 +548,12 @@ async fn a_turn_this_process_carries_is_left_to_its_own_end_though_its_place_s_r
   )
   .unwrap();
   assert!(agency_server::door::place_run::read_run(&place.path).unwrap().ended_at.is_some());
-  keep(scratch.db(), &turn).await;
+  keep(scratch.db(), &send).await;
 
   let carrying = Carrying::of("chat:8:1");
 
   assert_eq!(reap_dead(&ground).await, 0);
-  assert!(kept(scratch.db(), "chat:8:1").await, "the turn going on stays kept");
+  assert!(kept(scratch.db(), "chat:8:1").await, "the send going on stays kept");
   assert!(ended.ready().is_none(), "nothing is handed back for it");
 
   // Once its end has gone, a run left ended in its place is no longer kept.
@@ -559,7 +563,7 @@ async fn a_turn_this_process_carries_is_left_to_its_own_end_though_its_place_s_r
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_lease_of_a_job_s_turn_adopted_at_start_stands_as_seen_and_stays_the_job_s_when_the_turn_ends() {
+async fn a_lease_of_a_job_s_send_adopted_at_start_stands_as_seen_and_stays_the_job_s_when_the_send_ends() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = crate::piped::piped(seeded(scratch.db(), home.path()).await);
@@ -578,7 +582,7 @@ async fn a_lease_of_a_job_s_turn_adopted_at_start_stands_as_seen_and_stays_the_j
     )
     .await;
 
-  // The process before held the job's slot, bound to its run, and left its turn going in the program.
+  // The process before held the job's slot, bound to its run, and left its send going in the program.
   let held = job_slot(&ground, 31, true).await;
 
   std::fs::create_dir_all(&worker.path).unwrap();
@@ -589,18 +593,18 @@ async fn a_lease_of_a_job_s_turn_adopted_at_start_stands_as_seen_and_stays_the_j
     .to_string(),
   )
   .unwrap();
-  keep(scratch.db(), &in_flight("job-31", "worker-a", 51, Some(7), None, Some(31))).await;
+  keep(scratch.db(), &in_flight("job-31", "worker-a", Some(7), None, Some(31))).await;
   started(&worker, "j", "job-31");
 
   assert_eq!(at_start(&ground).await.unwrap(), 1);
 
-  // Adopted, its run stands as seen, and the job keeps its slot while the turn goes on.
+  // Adopted, its run stands as seen, and the job keeps its slot while the send goes on.
   let leases = dispatch::bound_leases(&ground.db).await.unwrap();
 
   assert_eq!(leases, vec![(held.token.clone(), "job-31".to_owned(), true)]);
   assert_eq!(slot_now(&ground, &held.token).await.state, "active");
 
-  // The turn ends in the program's record: its report goes to the job's review, and the job keeps its agent's
+  // The send ends in the program's record: its report goes to the job's review, and the job keeps its agent's
   // seat while it is reviewed, since its agent answers for it until it ends (docs/role-agents.md).
   answered(&worker, "j", "The adopted job's report.");
 
@@ -664,7 +668,7 @@ fn apart_place(ground: &Ground, session: &str) -> (String, Place) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_s_turn_on_a_thrown_away_session_is_adopted_from_its_place_and_its_place_ends_with_it() {
+async fn a_job_s_send_on_a_thrown_away_session_is_adopted_from_its_place_and_its_place_ends_with_it() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = crate::piped::piped(seeded(scratch.db(), home.path()).await);
@@ -676,8 +680,8 @@ async fn a_job_s_turn_on_a_thrown_away_session_is_adopted_from_its_place_and_its
   crate::support::rows::repository(scratch.db(), "worker-a", "/checkouts/worker-a", &[]).await;
   running_job(&scratch, 41, now_ms() - 20 * 60 * 1000).await;
 
-  // The process before held the job's slot, bound to its run, and left its turn going in the program of
-  // the session's own place; another session's place it left carries no turn.
+  // The process before held the job's slot, bound to its run, and left its send going in the program of
+  // the session's own place; another session's place it left carries no send.
   let held = job_slot(&ground, 41, true).await;
   let (adopted, place) = apart_place(&ground, "worker-a@run:13");
   let (idle, _) = apart_place(&ground, "worker-a@run:12");
@@ -693,16 +697,16 @@ async fn a_job_s_turn_on_a_thrown_away_session_is_adopted_from_its_place_and_its
     scratch.db(),
     &InFlight {
       session: "worker-a@run:13".into(),
-      ..in_flight("job-41", "worker-a", 61, Some(7), None, Some(41))
+      ..in_flight("job-41", "worker-a", Some(7), None, Some(41))
     },
   )
   .await;
   started(&place, "j", "job-41");
 
-  assert_eq!(place_name_of(&data, &in_flight_turns(&scratch).await[0]), adopted);
+  assert_eq!(place_name_of(&data, &in_flight_sends(&scratch).await[0]), adopted);
   assert_eq!(at_start(&ground).await.unwrap(), 1);
 
-  // The sweep at start ends the place carrying no turn and keeps the adopted one.
+  // The sweep at start ends the place carrying no send and keeps the adopted one.
   assert_eq!(agency_server::apart_places::sweep(&ground).await, 1);
   assert!(!agency_server::apart_places::is_apart_place(&data, &idle), "the idle place is ended");
   assert!(
@@ -719,7 +723,7 @@ async fn a_job_s_turn_on_a_thrown_away_session_is_adopted_from_its_place_and_its
   );
   assert_eq!(slot_now(&ground, &held.token).await.state, "active");
 
-  // The turn ends in its place's record: the job ends through its own end path, its slot is given back
+  // The send ends in its place's record: the job ends through its own end path, its slot is given back
   // and the session's place is ended with it.
   answered(&place, "j", "The thrown-away session's report.");
 
@@ -733,7 +737,7 @@ async fn a_job_s_turn_on_a_thrown_away_session_is_adopted_from_its_place_and_its
 
   assert!(
     !agency_server::apart_places::is_apart_place(&data, &adopted),
-    "the place ends with its turn"
+    "the place ends with its send"
   );
   assert_eq!(
     job_state(&scratch, 41).await,
@@ -744,14 +748,14 @@ async fn a_job_s_turn_on_a_thrown_away_session_is_adopted_from_its_place_and_its
   let given = slot_now(&ground, &held.token).await;
 
   assert_eq!((given.state.as_str(), given.ended_by.as_deref()), ("active", None), "{given:?}");
-  assert!(in_flight_turns(&scratch).await.is_empty());
+  assert!(in_flight_sends(&scratch).await.is_empty());
 
   let _ = program.kill();
   let _ = program.wait();
 }
 
 #[tokio::test]
-async fn a_job_s_turn_on_a_thrown_away_session_no_record_names_is_reaped_and_its_place_ended() {
+async fn a_job_s_send_on_a_thrown_away_session_no_record_names_is_reaped_and_its_place_ended() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = crate::piped::piped(seeded(scratch.db(), home.path()).await);
@@ -766,13 +770,13 @@ async fn a_job_s_turn_on_a_thrown_away_session_no_record_names_is_reaped_and_its
     scratch.db(),
     &InFlight {
       session: "worker-a@run:14".into(),
-      ..in_flight("job-42", "worker-a", 62, Some(7), None, Some(42))
+      ..in_flight("job-42", "worker-a", Some(7), None, Some(42))
     },
   )
   .await;
 
   assert_eq!(at_start(&ground).await.unwrap(), 1);
-  assert!(in_flight_turns(&scratch).await.is_empty(), "the lost job's turn is left to the reap");
+  assert!(in_flight_sends(&scratch).await.is_empty(), "the lost job's send is left to the reap");
   assert_eq!(agency_server::apart_places::sweep(&ground).await, 1);
   assert!(!agency_server::apart_places::is_apart_place(&data, &name), "its place is ended");
   assert_eq!(reap_stale(&ground).await.unwrap(), 1);
@@ -783,11 +787,11 @@ async fn a_job_s_turn_on_a_thrown_away_session_no_record_names_is_reaped_and_its
   assert!(report.unwrap_or_default().starts_with(agency_jobs::control::work::REAPED));
 }
 
-// A job's turn left in its place's inbox with no program recorded there was never taken: the process that would
+// A job's send left in its place's inbox with no program recorded there was never taken: the process that would
 // have started its program is gone, so the pickup lets it go for its job to be launched again rather than keeping
 // it for a program nobody starts (docs/sessions.md, 「A restart hands the session over」).
 #[tokio::test]
-async fn a_job_s_turn_still_in_its_inbox_with_no_program_is_let_go_at_start() {
+async fn a_job_s_send_still_in_its_inbox_with_no_program_is_let_go_at_start() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = crate::piped::piped(seeded(scratch.db(), home.path()).await);
@@ -796,21 +800,21 @@ async fn a_job_s_turn_still_in_its_inbox_with_no_program_is_let_go_at_start() {
   running_job(&scratch, 43, now_ms() - 20 * 60 * 1000).await;
 
   let (_, place) = apart_place(&ground, "worker-a@run:15");
-  let turn = InFlight {
+  let send = InFlight {
     session: "worker-a@run:15".into(),
-    ..in_flight("job-43", "worker-a", 63, Some(7), None, Some(43))
+    ..in_flight("job-43", "worker-a", Some(7), None, Some(43))
   };
 
   std::fs::create_dir_all(place.path.join("inbox")).unwrap();
   std::fs::write(place.path.join("inbox/000-w.json"), json!({ "id": "w", "name": "job-43" }).to_string())
     .unwrap();
-  keep(scratch.db(), &turn).await;
+  keep(scratch.db(), &send).await;
 
-  assert_eq!(standing(&place, &turn), Standing::Going, "it waits in the inbox");
+  assert_eq!(standing(&place, &send), Standing::Going, "it waits in the inbox");
   assert_eq!(at_start(&ground).await.unwrap(), 1);
   assert!(
-    in_flight_turns(&scratch).await.is_empty(),
-    "the turn no program took is let go, not kept"
+    in_flight_sends(&scratch).await.is_empty(),
+    "the send no program took is let go, not kept"
   );
 }
 
@@ -830,10 +834,10 @@ fn transcribe(transcript: &std::path::Path, lines: &[serde_json::Value]) {
   }
 }
 
-// A Claude Code pane's place as the process before left it with a turn going: the place's run naming the
-// turn, the program standing in it, the hooks' start and submit, and the session's transcript holding the
+// A Claude Code pane's place as the process before left it with a send going: the place's run naming the
+// send, the program standing in it, the hooks' start and submit, and the session's transcript holding the
 // prompt. Answers the transcript's path and the hooks' payload.
-fn claude_code_turn(
+fn claude_code_send(
   place: &Place,
   run: &str,
   began: i64,
@@ -845,7 +849,7 @@ fn claude_code_turn(
   let transcript = place.path.join("session-s.jsonl");
   let payload = json!({ "session_id": "s", "transcript_path": transcript });
 
-  begin_run(&place.path, run, "a turn", began, Default::default()).unwrap();
+  begin_run(&place.path, run, "a send", began, Default::default()).unwrap();
   std::fs::write(
     place.path.join("running.json"),
     json!({ "identity": "one", "pid": identity.pid, "birth": identity.birth, "loop": identity,
@@ -863,7 +867,7 @@ fn claude_code_turn(
   (transcript, payload)
 }
 
-// The turn's answer written to the transcript and its stop recorded by the hooks, which closes the run.
+// The send's answer written to the transcript and its stop recorded by the hooks, which closes the run.
 fn claude_code_answers(
   place: &Place,
   transcript: &std::path::Path,
@@ -885,31 +889,31 @@ fn claude_code_answers(
 }
 
 #[test]
-fn a_claude_code_pane_s_turn_stands_as_its_place_s_run_and_hooks_say() {
+fn a_claude_code_pane_s_send_stands_as_its_place_s_run_and_hooks_say() {
   let data = tempfile::tempdir().unwrap();
   let place = Place::of(data.path(), "apart-worker-a-run-20");
-  let turn = InFlight {
+  let send = InFlight {
     session: "worker-a@run:20".into(),
-    ..in_flight("job-20", "worker-a", 1, None, None, Some(20))
+    ..in_flight("job-20", "worker-a", None, None, Some(20))
   };
   let began = now_ms() - 5_000;
   let transcript = place.path.join("session-s.jsonl");
   let payload = json!({ "session_id": "s", "transcript_path": transcript });
 
   std::fs::create_dir_all(&place.path).unwrap();
-  assert_eq!(standing(&place, &turn), Standing::Lost, "no run names it");
+  assert_eq!(standing(&place, &send), Standing::Lost, "no run names it");
 
-  agency_server::door::place_run::begin_run(&place.path, "job-20", "a turn", began, Default::default())
+  agency_server::door::place_run::begin_run(&place.path, "job-20", "a send", began, Default::default())
     .unwrap();
-  assert_eq!(standing(&place, &turn), Standing::Lost, "the program never took it");
+  assert_eq!(standing(&place, &send), Standing::Lost, "the program never took it");
 
   agency_server::door::place_run::record_call(&place.path, "submit", &payload, began + 1, false, None)
     .unwrap();
-  assert_eq!(standing(&place, &turn), Standing::Going, "taken and not closed");
+  assert_eq!(standing(&place, &send), Standing::Going, "taken and not closed");
 
   claude_code_answers(&place, &transcript, &payload, "The report.");
 
-  match standing(&place, &turn) {
+  match standing(&place, &send) {
     Standing::Ended(Came::Answered(reply)) => {
       assert_eq!(reply.text, "The report.");
       assert_eq!(reply.session_id.as_deref(), Some("s"));
@@ -919,33 +923,33 @@ fn a_claude_code_pane_s_turn_stands_as_its_place_s_run_and_hooks_say() {
 
   let other = InFlight {
     run: "job-21".into(),
-    ..turn.clone()
+    ..send.clone()
   };
 
-  assert_eq!(standing(&place, &other), Standing::Lost, "the place's run is another turn's");
+  assert_eq!(standing(&place, &other), Standing::Lost, "the place's run is another send's");
 }
 
-/// a picked-up turn whose stop closed its run before its last answer, written after a tool call, reached the
+/// a picked-up send whose stop closed its run before its last answer, written after a tool call, reached the
 /// transcript is still going, and once the answer and the end line are there it ends on that last answer alone;
 /// a transcript that never gets the end line is read as it stands past the bound
 #[test]
-fn a_picked_up_turn_closed_by_its_stop_ends_on_the_answer_after_its_last_tool_call() {
+fn a_picked_up_send_closed_by_its_stop_ends_on_the_answer_after_its_last_tool_call() {
   use agency_server::door::place_run::{begin_run, record_call};
 
   let data = tempfile::tempdir().unwrap();
   let began = now_ms() - 5_000;
-  let turn = InFlight {
+  let send = InFlight {
     session: "worker-a@run:40".into(),
-    ..in_flight("job-40", "worker-a", 1, None, None, Some(40))
+    ..in_flight("job-40", "worker-a", None, None, Some(40))
   };
-  // A place whose turn spoke, called a tool and was answered, and whose stop closed its run at `stopped`.
+  // A place whose send spoke, called a tool and was answered, and whose stop closed its run at `stopped`.
   let stopped_early = |name: &str, stopped: i64| {
     let place = Place::of(data.path(), name);
     let transcript = place.path.join("session-s.jsonl");
     let payload = json!({ "session_id": "s", "transcript_path": transcript });
 
     std::fs::create_dir_all(&place.path).unwrap();
-    begin_run(&place.path, "job-40", "a turn", began, Default::default()).unwrap();
+    begin_run(&place.path, "job-40", "a send", began, Default::default()).unwrap();
     record_call(&place.path, "submit", &payload, began + 1, false, None).unwrap();
     transcribe(
       &transcript,
@@ -965,7 +969,7 @@ fn a_picked_up_turn_closed_by_its_stop_ends_on_the_answer_after_its_last_tool_ca
   let (place, transcript) = stopped_early("apart-worker-a-run-40", now_ms());
 
   assert_eq!(
-    standing(&place, &turn),
+    standing(&place, &send),
     Standing::Going,
     "the last answer has not reached the transcript"
   );
@@ -979,7 +983,7 @@ fn a_picked_up_turn_closed_by_its_stop_ends_on_the_answer_after_its_last_tool_ca
     ],
   );
 
-  match standing(&place, &turn) {
+  match standing(&place, &send) {
     Standing::Ended(Came::Answered(reply)) => {
       assert_eq!(reply.text, "The report.");
       assert_eq!(reply.answers.last().map(|last| last.text.as_str()), Some("The report."));
@@ -987,34 +991,34 @@ fn a_picked_up_turn_closed_by_its_stop_ends_on_the_answer_after_its_last_tool_ca
     other => panic!("{other:?}"),
   }
 
-  let bound = policy::resident_turn::RESIDENT_TURN.hooks_end_wait_ms as i64;
+  let bound = policy::resident_run::RESIDENT_RUN.hooks_end_wait_ms as i64;
   let (place, _) = stopped_early("apart-worker-a-run-41", now_ms() - bound - 1_000);
 
   assert!(
-    matches!(standing(&place, &turn), Standing::Ended(_)),
+    matches!(standing(&place, &send), Standing::Ended(_)),
     "past the bound the transcript is read as it stands"
   );
 }
 
-// What Claude Code's hook says of a turn its failed request ended, while agency's gateway restarted.
+// What Claude Code's hook says of a send its failed request ended, while agency's gateway restarted.
 const NO_TABLE: &str = "API Error: 503 the gateway has no table to serve yet";
 
-/// a picked-up turn its failed request ended, whose hook reported the failure before the turn's steps and its
+/// a picked-up send its failed request ended, whose hook reported the failure before the send's steps and its
 /// error reached the transcript, ends failed on that failure, never on the words of a step before it; a round one
-/// of whose turns wrote its end after its answer keeps that answer whatever failure the place recorded after it
+/// of whose sends wrote its end after its answer keeps that answer whatever failure the place recorded after it
 #[test]
-fn a_picked_up_turn_its_failed_request_ended_ends_on_the_failure_though_only_its_steps_reached_the_transcript()
+fn a_picked_up_send_its_failed_request_ended_ends_on_the_failure_though_only_its_steps_reached_the_transcript()
  {
   use agency_server::door::place_run::{begin_run, record_call};
   use agency_server::lines::place::FAILURE_KIND;
 
   let data = tempfile::tempdir().unwrap();
   let began = now_ms() - 5_000;
-  let turn = InFlight {
+  let send = InFlight {
     session: "worker-a@run:42".into(),
-    ..in_flight("job-42", "worker-a", 1, None, None, Some(42))
+    ..in_flight("job-42", "worker-a", None, None, Some(42))
   };
-  // A place whose turn's transcript holds `lines` after its prompt, and whose run the hook of its failed request
+  // A place whose send's transcript holds `lines` after its prompt, and whose run the hook of its failed request
   // closed just now.
   let failed_after = |name: &str, lines: &[serde_json::Value]| {
     let place = Place::of(data.path(), name);
@@ -1024,7 +1028,7 @@ fn a_picked_up_turn_its_failed_request_ended_ends_on_the_failure_though_only_its
                          "error": "server_error", "last_assistant_message": NO_TABLE });
 
     std::fs::create_dir_all(&place.path).unwrap();
-    begin_run(&place.path, "job-42", "a turn", began, Default::default()).unwrap();
+    begin_run(&place.path, "job-42", "a send", began, Default::default()).unwrap();
     record_call(&place.path, "submit", &payload, began + 1, false, None).unwrap();
     transcribe(
       &transcript,
@@ -1047,7 +1051,7 @@ fn a_picked_up_turn_its_failed_request_ended_ends_on_the_failure_though_only_its
   );
 
   assert_eq!(
-    standing(&place, &turn),
+    standing(&place, &send),
     Standing::Ended(Came::Errored {
       error: NO_TABLE.to_owned(),
       kind: Some("server_error".to_owned()),
@@ -1064,17 +1068,17 @@ fn a_picked_up_turn_its_failed_request_ended_ends_on_the_failure_though_only_its
     ],
   );
 
-  match standing(&place, &turn) {
+  match standing(&place, &send) {
     Standing::Ended(Came::Answered(reply)) => assert_eq!(reply.text, "The report."),
     other => panic!("{other:?}"),
   }
 }
 
-/// a turn in a pane of its own its failed request ended writes its error in the answer's place and no closing
-/// line, and its program stands at rest on it: the turn ends failed on that error rather than going on for as long
+/// a send in a pane of its own its failed request ended writes its error in the answer's place and no closing
+/// line, and its program stands at rest on it: the send ends failed on that error rather than going on for as long
 /// as the program stands
 #[test]
-fn a_turn_in_a_pane_of_its_own_resting_on_its_program_s_error_ends_failed_on_it() {
+fn a_send_in_a_pane_of_its_own_resting_on_its_program_s_error_ends_failed_on_it() {
   let home = tempfile::tempdir().unwrap();
   let transcript = home.path().join("session.jsonl");
   let began = now_ms() - 60_000;
@@ -1091,7 +1095,7 @@ fn a_turn_in_a_pane_of_its_own_resting_on_its_program_s_error_ends_failed_on_it(
         { "type": "tool_result", "tool_use_id": "t1", "content": "" }] } }),
     ],
   );
-  assert_eq!(standing_in_pane(&pane), Standing::Going, "a step taken, the turn goes on");
+  assert_eq!(standing_in_pane(&pane), Standing::Going, "a step taken, the send goes on");
 
   transcribe(
     &transcript,
@@ -1108,24 +1112,24 @@ fn a_turn_in_a_pane_of_its_own_resting_on_its_program_s_error_ends_failed_on_it(
   );
 }
 
-/// a turn picked up off its place's hooks, whose stop left the run open on a count expecting a turn none is
+/// a send picked up off its place's hooks, whose stop left the run open on a count expecting a send none is
 /// coming for, is over once its program rests on that end over an unchanged transcript, unless background work
 /// of its round still goes
 #[test]
-fn a_picked_up_turn_whose_stop_left_its_run_open_is_over_once_its_program_rests_with_nothing_going() {
+fn a_picked_up_send_whose_stop_left_its_run_open_is_over_once_its_program_rests_with_nothing_going() {
   use agency_server::door::place_run::{begin_run, record_call};
-  use agency_server::door::turn::RoundRest;
+  use agency_server::door::resident::RoundRest;
 
   let data = tempfile::tempdir().unwrap();
   let began = now_ms() - 5_000;
-  // A place whose turn answered and whose stop kept its run open, the round's lines before its answer given.
+  // A place whose send answered and whose stop kept its run open, the round's lines before its answer given.
   let left_open = |name: &str, before_answer: &[serde_json::Value]| {
     let place = Place::of(data.path(), name);
     let transcript = place.path.join("session-s.jsonl");
     let payload = json!({ "session_id": "s", "transcript_path": transcript });
 
     std::fs::create_dir_all(&place.path).unwrap();
-    begin_run(&place.path, "job-30", "a turn", began, Default::default()).unwrap();
+    begin_run(&place.path, "job-30", "a send", began, Default::default()).unwrap();
     record_call(&place.path, "submit", &payload, began + 1, false, None).unwrap();
     transcribe(
       &transcript,
@@ -1143,26 +1147,26 @@ fn a_picked_up_turn_whose_stop_left_its_run_open_is_over_once_its_program_rests_
     record_call(&place.path, "stop", &payload, began + 6, true, None).unwrap();
     place
   };
-  let turn = InFlight {
+  let send = InFlight {
     session: "worker-a@run:30".into(),
-    ..in_flight("job-30", "worker-a", 1, None, None, Some(30))
+    ..in_flight("job-30", "worker-a", None, None, Some(30))
   };
 
   let every = std::time::Duration::from_millis(250);
   let place = left_open("apart-worker-a-run-30", &[]);
   let mut rest = RoundRest::default();
 
-  assert_eq!(standing(&place, &turn), Standing::Going, "the stop kept the run open");
+  assert_eq!(standing(&place, &send), Standing::Going, "the stop kept the run open");
   assert!(
-    hook_round_end(&place, &turn, hooked_round(&place, &turn).as_ref(), false, &mut rest, every).is_none(),
+    hook_round_end(&place, &send, hooked_round(&place, &send).as_ref(), false, &mut rest, every).is_none(),
     "herdr reads the program working"
   );
   assert!(
-    hook_round_end(&place, &turn, hooked_round(&place, &turn).as_ref(), true, &mut rest, every).is_none(),
+    hook_round_end(&place, &send, hooked_round(&place, &send).as_ref(), true, &mut rest, every).is_none(),
     "one look at rest is not enough"
   );
   assert!(
-    hook_round_end(&place, &turn, hooked_round(&place, &turn).as_ref(), true, &mut rest, every).is_some()
+    hook_round_end(&place, &send, hooked_round(&place, &send).as_ref(), true, &mut rest, every).is_some()
   );
 
   let shell = [
@@ -1176,29 +1180,29 @@ fn a_picked_up_turn_whose_stop_left_its_run_open_is_over_once_its_program_rests_
   let mut rest = RoundRest::default();
 
   assert!(
-    hook_round_end(&place, &turn, hooked_round(&place, &turn).as_ref(), true, &mut rest, every).is_none()
+    hook_round_end(&place, &send, hooked_round(&place, &send).as_ref(), true, &mut rest, every).is_none()
   );
   assert!(
-    hook_round_end(&place, &turn, hooked_round(&place, &turn).as_ref(), true, &mut rest, every).is_none(),
+    hook_round_end(&place, &send, hooked_round(&place, &send).as_ref(), true, &mut rest, every).is_none(),
     "its shell's notice is still to come"
   );
 
-  // The same round read past the bound on a turn that never came, on a wait with no road to the program: the
-  // session is ended and its turn handed back, and the line the run log carries says what the record counted.
+  // The same round read past the bound on a send that never came, on a wait with no road to the program: the
+  // session is ended and its send handed back, and the line the run log carries says what the record counted.
   // A look every 450 seconds puts the silence bound at two looks.
   let place = left_open("apart-worker-a-run-32", &queued_notice());
   let mut rest = RoundRest::default();
   let pace = std::time::Duration::from_secs(450);
-  let bound = agency_server::door::turn::kill_looks(pace);
+  let bound = agency_server::door::resident::kill_looks(pace);
 
   assert_eq!(bound, 2, "the bound is told in looks at the wait's own pace");
 
   assert!(
-    hook_round_end(&place, &turn, hooked_round(&place, &turn).as_ref(), true, &mut rest, pace).is_none(),
+    hook_round_end(&place, &send, hooked_round(&place, &send).as_ref(), true, &mut rest, pace).is_none(),
     "one look of the bound's wait"
   );
 
-  let ended = hook_round_end(&place, &turn, hooked_round(&place, &turn).as_ref(), true, &mut rest, pace)
+  let ended = hook_round_end(&place, &send, hooked_round(&place, &send).as_ref(), true, &mut rest, pace)
     .expect("the session is ended at its bound");
 
   assert!(matches!(ended, HookEnd::Session(_)), "{ended:?}");
@@ -1217,12 +1221,12 @@ fn queued_notice() -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn a_supervisor_s_turn_on_a_node_is_read_from_the_transcript_the_link_brought_back() {
+fn a_supervisor_s_send_on_a_node_is_read_from_the_transcript_the_link_brought_back() {
   let data = tempfile::tempdir().unwrap();
   let place = Place::of(data.path(), "a-supervisor");
-  let turn = InFlight {
+  let send = InFlight {
     session: "a-supervisor@-5".into(),
-    ..in_flight("chat:-5:1", "a-supervisor", 1, Some(-5), None, None)
+    ..in_flight("chat:-5:1", "a-supervisor", Some(-5), None, None)
   };
   let began = now_ms() - 5_000;
   let config = data.path().join("env").join("a-login");
@@ -1244,7 +1248,7 @@ fn a_supervisor_s_turn_on_a_node_is_read_from_the_transcript_the_link_brought_ba
     .to_string(),
   )
   .unwrap();
-  agency_server::door::place_run::begin_run(&place.path, "chat:-5:1", "a turn", began, Default::default())
+  agency_server::door::place_run::begin_run(&place.path, "chat:-5:1", "a send", began, Default::default())
     .unwrap();
   agency_server::door::place_run::record_call(&place.path, "submit", &payload, began + 1, false, None)
     .unwrap();
@@ -1256,14 +1260,14 @@ fn a_supervisor_s_turn_on_a_node_is_read_from_the_transcript_the_link_brought_ba
 
   claude_code_answers(&place, &mirrored, &payload, "The room's answer.");
 
-  match standing(&place, &turn) {
+  match standing(&place, &send) {
     Standing::Ended(Came::Answered(reply)) => assert_eq!(reply.text, "The room's answer."),
     other => panic!("the answer the program wrote on the node is handed back: {other:?}"),
   }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_s_turn_on_a_claude_code_pane_is_adopted_across_the_start_and_ends_through_the_job_s_end() {
+async fn a_job_s_send_on_a_claude_code_pane_is_adopted_across_the_start_and_ends_through_the_job_s_end() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = crate::piped::piped(seeded(scratch.db(), home.path()).await);
@@ -1276,9 +1280,9 @@ async fn a_job_s_turn_on_a_claude_code_pane_is_adopted_across_the_start_and_ends
 
   let held = job_slot(&ground, 43, true).await;
   let (name, place) = apart_place(&ground, "worker-a@run:16");
-  let (transcript, payload) = claude_code_turn(&place, "job-43", now_ms() - 60_000, program.id());
+  let (transcript, payload) = claude_code_send(&place, "job-43", now_ms() - 60_000, program.id());
 
-  // The door's row of the turn, named by its liveness row, which the last process left open.
+  // The door's row of the send, named by its liveness row, which the last process left open.
   scratch
     .run(
       r#"INSERT INTO "agent_executions" ("id", "body") VALUES ('door-43', $1)"#,
@@ -1293,7 +1297,7 @@ async fn a_job_s_turn_on_a_claude_code_pane_is_adopted_across_the_start_and_ends
     .await;
   scratch
     .run(
-      r#"INSERT INTO "turn_liveness" ("execution", "run", "line", "session", "phase", "opened_at",
+      r#"INSERT INTO "run_liveness" ("execution", "run", "line", "session", "phase", "opened_at",
            "written_at", "ending", "ended_at")
          VALUES ('door-43', 'job-43', 'worker', 's', 'working', $1, $1, 'restarted', $1)"#,
       vec![now_ms().into()],
@@ -1303,7 +1307,7 @@ async fn a_job_s_turn_on_a_claude_code_pane_is_adopted_across_the_start_and_ends
     scratch.db(),
     &InFlight {
       session: "worker-a@run:16".into(),
-      ..in_flight("job-43", "worker-a", 63, Some(7), None, Some(43))
+      ..in_flight("job-43", "worker-a", Some(7), None, Some(43))
     },
   )
   .await;
@@ -1316,8 +1320,8 @@ async fn a_job_s_turn_on_a_claude_code_pane_is_adopted_across_the_start_and_ends
   assert_eq!(job_state(&scratch, 43).await.0, "running", "the job goes on across the start");
   assert_eq!(slot_now(&ground, &held.token).await.state, "active");
 
-  // A sub-turn of the round ends on words of its own, its stop kept from closing the run since the round still
-  // owes a turn, a word is submitted after it, and every pass runs again and again: the turn stays kept and the
+  // A sub-send of the round ends on words of its own, its stop kept from closing the run since the round still
+  // owes a send, a word is submitted after it, and every pass runs again and again: the send stays kept and the
   // job running.
   let mid = now_ms();
 
@@ -1336,14 +1340,14 @@ async fn a_job_s_turn_on_a_claude_code_pane_is_adopted_across_the_start_and_ends
 
   for _ in 0..3 {
     every_pass(&ground).await;
-    assert!(kept_now(&scratch, "job-43").await, "no pass lets go of a turn whose round goes on");
+    assert!(kept_now(&scratch, "job-43").await, "no pass lets go of a send whose round goes on");
   }
 
   assert_eq!(job_state(&scratch, 43).await.0, "running");
   assert!(agency_server::apart_places::is_apart_place(&data, &name));
 
-  // The program answers and its hooks close the run: the job ends with the last turn's answer alone as its
-  // report, the sub-turn's words no part of it.
+  // The program answers and its hooks close the run: the job ends with the last send's answer alone as its
+  // report, the sub-send's words no part of it.
   claude_code_answers(&place, &transcript, &payload, "The Claude Code job's report.");
 
   for _ in 0..80 {
@@ -1356,7 +1360,7 @@ async fn a_job_s_turn_on_a_claude_code_pane_is_adopted_across_the_start_and_ends
 
   assert!(
     !agency_server::apart_places::is_apart_place(&data, &name),
-    "the place ends with its turn"
+    "the place ends with its send"
   );
   assert_eq!(
     job_state(&scratch, 43).await,
@@ -1376,45 +1380,46 @@ async fn a_job_s_turn_on_a_claude_code_pane_is_adopted_across_the_start_and_ends
       .try_get::<String>("", "body")
       .unwrap();
 
-  assert!(!door.contains("\"endedAt\":null"), "the door's row is closed with the turn: {door}");
+  assert!(!door.contains("\"endedAt\":null"), "the door's row is closed with the send: {door}");
 
   let _ = program.kill();
   let _ = program.wait();
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_role_session_s_turn_on_a_claude_code_pane_is_adopted_and_its_end_reaches_its_session() {
+async fn a_role_session_s_send_on_a_claude_code_pane_is_adopted_and_its_end_reaches_its_session() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = crate::piped::piped(seeded(scratch.db(), home.path()).await);
   let data = ground.roots.data.clone();
   let mut program = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-  let mut ended = ground.events.subscribe::<TurnEnded>();
+  let mut ended = ground.events.subscribe::<SessionChanged>();
   let (name, place) = apart_place(&ground, "role-a@run:1");
-  let (transcript, payload) = claude_code_turn(&place, "role:9", now_ms() - 60_000, program.id());
+  let (transcript, payload) = claude_code_send(&place, "role:9", now_ms() - 60_000, program.id());
 
   keep(
     scratch.db(),
     &InFlight {
       session: "role-a@run:1".into(),
-      ..in_flight("role:9", "role-a", 71, None, None, None)
+      ..in_flight("role:9", "role-a", None, None, None)
     },
   )
   .await;
 
   assert_eq!(at_start(&ground).await.unwrap(), 1);
   assert_eq!(agency_server::apart_places::sweep(&ground).await, 0);
-  assert!(ended.ready().is_none(), "nothing ends while the turn goes on");
+  assert!(ended.ready().is_none(), "nothing ends while the send goes on");
 
   claude_code_answers(&place, &transcript, &payload, "Done.");
 
-  let end = tokio::time::timeout(std::time::Duration::from_secs(10), ended.next())
+  let changed = tokio::time::timeout(std::time::Duration::from_secs(10), ended.next())
     .await
     .unwrap()
     .unwrap();
+  let end = changed.end.expect("an end");
 
-  assert_eq!((end.session.as_str(), end.end.turn), ("role-a@run:1", 71));
-  assert_eq!(end.end.answer.as_deref(), Some("Done."));
+  assert_eq!((changed.session.as_str(), changed.run.as_str()), ("role-a@run:1", "role:9"));
+  assert_eq!(end.answer.as_deref(), Some("Done."));
 
   for _ in 0..80 {
     if !agency_server::apart_places::is_apart_place(&data, &name) {
@@ -1426,14 +1431,14 @@ async fn a_role_session_s_turn_on_a_claude_code_pane_is_adopted_and_its_end_reac
 
   assert!(
     !agency_server::apart_places::is_apart_place(&data, &name),
-    "the place ends with its turn"
+    "the place ends with its send"
   );
 
   let _ = program.kill();
   let _ = program.wait();
 }
 
-// A job's turn's work parts as the job line names them, under the job's run name.
+// A job's send's work parts as the job line names them, under the job's run name.
 fn job_work(cwd: &str, run: &str) -> agent_session::WorkParts {
   agent_session::WorkParts {
     accounts: Default::default(),
@@ -1461,18 +1466,18 @@ fn job_work(cwd: &str, run: &str) -> agent_session::WorkParts {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_s_turn_sent_is_kept_in_flight_while_it_goes_and_the_pickup_adopts_the_row_its_launch_wrote()
+async fn a_job_s_send_sent_is_kept_in_flight_while_it_goes_and_the_pickup_adopts_the_row_its_launch_wrote()
 {
   use agency_server::herdr_backend::HerdrSessions;
   use agency_server::places::Places;
-  use agent_session::{Apart, JobMark, Scope, SessionId, Sessions, Start, Turn, TurnContext};
+  use agent_session::{Apart, JobMark, Scope, Send, SendContext, SessionId, Sessions, Start};
 
   use crate::support::common;
 
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let line = seeded(scratch.db(), home.path()).await;
-  // The worker the job's sessions stand for is the test's person's, whose login its turns walk.
+  // The worker the job's sessions stand for is the test's person's, whose login its sends walk.
   crate::support::grounds::owned_session_agent(scratch.db(), "worker", "worker").await;
 
   deepseek_balance(&line, 5.0).await;
@@ -1499,11 +1504,11 @@ async fn a_job_s_turn_sent_is_kept_in_flight_while_it_goes_and_the_pickup_adopts
     Arc::default(),
   );
 
-  agency_jobs::job_turn::wire(&places.ground);
+  agency_jobs::job_moments::wire(&places.ground);
   let ground = places.ground.clone();
   let sessions = Arc::new(HerdrSessions::new(places));
 
-  // The worker's own place holds the run of an earlier job, long ended, which says nothing of a turn on a
+  // The worker's own place holds the run of an earlier job, long ended, which says nothing of a send on a
   // thrown-away session.
   agency_server::door::place_run::begin_run(
     &Place::of(&ground.roots.data, "worker").path,
@@ -1519,8 +1524,8 @@ async fn a_job_s_turn_sent_is_kept_in_flight_while_it_goes_and_the_pickup_adopts
   )
   .unwrap();
 
-  // A job's turn as the job line sends it, on a thrown-away session of its role, on the provider named.
-  let turn_of = async |job: i64, provider: &str| {
+  // A job's send as the job line sends it, on a thrown-away session of its role, on the provider named.
+  let send_of = async |job: i64, provider: &str| {
     let started = sessions
       .start(Start {
         agent: "worker".into(),
@@ -1538,39 +1543,39 @@ async fn a_job_s_turn_sent_is_kept_in_flight_while_it_goes_and_the_pickup_adopts
 
     work.provider = provider.into();
 
-    let turn = Turn {
+    let send = Send {
       session: started.id.clone(),
       prompt: "work".into(),
-      context: TurnContext {
+      context: SendContext {
         job: Some(JobMark { job, item: Some(1) }),
         work: Some(work),
-        ..TurnContext::default()
+        ..SendContext::default()
       },
     };
 
-    (started.id, turn)
+    (started.id, send)
   };
 
-  // A job's turn that ends: kept while it went, as its start's event says, and no longer kept once ended.
-  let mut begun = ground.events.subscribe::<agency_server::herdr_backend::TurnStarted>();
-  let (ended_session, turn) = turn_of(79, "codex").await;
-  let ended = tokio::time::timeout(std::time::Duration::from_secs(20), sessions.send_turn(turn)).await;
+  // A job's send that ends: kept while it went, as its start's event says, and no longer kept once ended.
+  let mut begun = ground.events.subscribe::<SessionChanged>();
+  let (ended_session, send) = send_of(79, "codex").await;
+  let ended = tokio::time::timeout(std::time::Duration::from_secs(20), sessions.send(send)).await;
 
-  assert!(ended.is_ok(), "the turn on a road that answers nothing ends");
+  assert!(ended.is_ok(), "the send on a road that answers nothing ends");
   sessions.end(&ended_session).await.unwrap();
   assert_eq!(begun.ready().map(|started| started.run).as_deref(), Some("job-79"), "it went out");
-  assert!(!kept_now(&scratch, "job-79").await, "a turn that ended is no longer kept");
+  assert!(!kept_now(&scratch, "job-79").await, "a send that ended is no longer kept");
 
-  // A job's turn that goes on: its row stands under its run with the job, the session and no room, and the
+  // A job's send that goes on: its row stands under its run with the job, the session and no room, and the
   // queue's pass leaves it there although the worker's own place holds another run.
   running_job(&scratch, 78, now_ms() - 20 * 60 * 1000).await;
 
   let held = job_slot(&ground, 78, true).await;
-  let (session, turn) = turn_of(78, "claude-code").await;
+  let (session, send) = send_of(78, "claude-code").await;
   let sending = sessions.clone();
-  let going = tokio::spawn(async move { sending.send_turn(turn).await });
+  let going = tokio::spawn(async move { sending.send(send).await });
 
-  // The session carries the turn a step before the store keeps it, so the wait is for the row.
+  // The session carries the send a step before the store keeps it, so the wait is for the row.
   for _ in 0..600 {
     if kept_now(&scratch, "job-78").await || going.is_finished() {
       break;
@@ -1579,28 +1584,28 @@ async fn a_job_s_turn_sent_is_kept_in_flight_while_it_goes_and_the_pickup_adopts
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
   }
 
-  assert!(!going.is_finished(), "the job's turn goes on");
+  assert!(!going.is_finished(), "the job's send goes on");
 
-  let kept = in_flight_turns(&scratch).await;
-  let row = kept.iter().find(|turn| turn.run == "job-78").expect("the job's turn is kept in flight");
+  let kept = in_flight_sends(&scratch).await;
+  let row = kept.iter().find(|send| send.run == "job-78").expect("the job's send is kept in flight");
 
   assert_eq!((row.job, row.chat_id, row.session.as_str()), (Some(78), None, session.0.as_str()));
   assert_eq!(row.agent, "worker");
   assert_eq!(reap_dead(&ground).await, 0);
-  assert!(kept_now(&scratch, "job-78").await, "the queue's pass leaves a running job's turn kept");
+  assert!(kept_now(&scratch, "job-78").await, "the queue's pass leaves a running job's send kept");
 
   // The process carrying it goes away under it, leaving the row its launch wrote; the next start adopts the
-  // job from that row, its session's place standing as a Claude Code pane's with the turn going.
+  // job from that row, its session's place standing as a Claude Code pane's with the send going.
   going.abort();
   let _ = going.await;
 
-  let left = in_flight_turns(&scratch).await;
+  let left = in_flight_sends(&scratch).await;
   let row = left
     .iter()
-    .find(|turn| turn.run == "job-78")
+    .find(|send| send.run == "job-78")
     .expect("the launch's row outlives its process");
   let mut program = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-  // The run's hooks write into a place of its own named after the program's own session, as a job's stage turn
+  // The run's hooks write into a place of its own named after the program's own session, as a job's stage send
   // does, not after the session the row keeps; the place is found by the run its record names.
   let own = SessionId(format!("{}@0a1b2c3d-4e5f", row.agent));
   let name = agency_server::apart_places::place_name(&own);
@@ -1608,7 +1613,7 @@ async fn a_job_s_turn_sent_is_kept_in_flight_while_it_goes_and_the_pickup_adopts
   agency_server::apart_places::mark(&ground, &name, &own, None).unwrap();
 
   let place = Place::of(&ground.roots.data, &name);
-  let (transcript, payload) = claude_code_turn(&place, "job-78", now_ms() - 60_000, program.id());
+  let (transcript, payload) = claude_code_send(&place, "job-78", now_ms() - 60_000, program.id());
 
   assert_eq!(place_name_of(&ground.roots.data, row), name);
   assert_eq!(at_start(&ground).await.unwrap(), 1);
@@ -1639,7 +1644,7 @@ async fn a_job_s_turn_sent_is_kept_in_flight_while_it_goes_and_the_pickup_adopts
 }
 
 async fn kept_now(scratch: &Scratch, run: &str) -> bool {
-  agency_server::turn_pickup::kept(scratch.db(), run).await
+  agency_server::run_pickup::kept(scratch.db(), run).await
 }
 
 // How many lines of a run's log hold exactly this text.
@@ -1656,8 +1661,8 @@ async fn logged(scratch: &Scratch, run: &str, text: &str) -> bool {
   logged_count(scratch, run, text).await > 0
 }
 
-// Every pass that runs on a clock over what turns leave, run once: the executions' reconciliation, the
-// reap of dead turns, the reap of jobs left running, the run sweep, the jobs' leases and the slots' line.
+// Every pass that runs on a clock over what sends leave, run once: the executions' reconciliation, the
+// reap of dead sends, the reap of jobs left running, the run sweep, the jobs' leases and the slots' line.
 async fn every_pass(ground: &Ground) {
   let running = agency_server::queue::running::Running::new(ground.db.clone(), &ground.machine(), None);
 
@@ -1670,18 +1675,18 @@ async fn every_pass(ground: &Ground) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_adopted_through_its_liveness()
+async fn a_job_s_send_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_adopted_through_its_liveness()
  {
   use agency_server::herdr_backend::HerdrSessions;
   use agency_server::places::Places;
-  use agent_session::{Apart, JobMark, Scope, Sessions, Start, Turn, TurnContext};
+  use agent_session::{Apart, JobMark, Scope, Send, SendContext, Sessions, Start};
 
   use crate::support::common;
 
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let line = seeded(scratch.db(), home.path()).await;
-  // The worker the job's sessions stand for is the test's person's, whose login its turns walk.
+  // The worker the job's sessions stand for is the test's person's, whose login its sends walk.
   crate::support::grounds::owned_session_agent(scratch.db(), "worker", "worker").await;
 
   deepseek_balance(&line, 5.0).await;
@@ -1708,11 +1713,11 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
     Arc::default(),
   );
 
-  agency_jobs::job_turn::wire(&places.ground);
+  agency_jobs::job_moments::wire(&places.ground);
   let ground = places.ground.clone();
   let sessions = Arc::new(HerdrSessions::new(places.clone()));
 
-  // A job's turn as the job line sends it on Claude Code's own provider: a pane of its own, no place.
+  // A job's send as the job line sends it on Claude Code's own provider: a pane of its own, no place.
   running_job(&scratch, 80, now_ms() - 20 * 60 * 1000).await;
 
   let held = job_slot(&ground, 80, true).await;
@@ -1729,22 +1734,22 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
     })
     .await
     .unwrap();
-  let turn = Turn {
+  let send = Send {
     session: started.id.clone(),
     prompt: "work".into(),
-    context: TurnContext {
+    context: SendContext {
       job: Some(JobMark {
         job: 80,
         item: Some(1),
       }),
       work: Some(job_work(&at(home.path()), "job-80")),
-      ..TurnContext::default()
+      ..SendContext::default()
     },
   };
   let sending = sessions.clone();
-  let going = tokio::spawn(async move { sending.send_turn(turn).await });
+  let going = tokio::spawn(async move { sending.send(send).await });
 
-  // The session carries the turn a step before the store keeps it, so the wait is for the row.
+  // The session carries the send a step before the store keeps it, so the wait is for the row.
   for _ in 0..600 {
     if kept_now(&scratch, "job-80").await || going.is_finished() {
       break;
@@ -1753,11 +1758,11 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
   }
 
-  assert!(!going.is_finished(), "the job's turn goes on");
-  assert!(kept_now(&scratch, "job-80").await, "the launch keeps the job's turn in flight");
+  assert!(!going.is_finished(), "the job's send goes on");
+  assert!(kept_now(&scratch, "job-80").await, "the launch keeps the job's send in flight");
 
   // The pane as the door leaves it: the program in a pane of its own, the execution the run opened and its
-  // liveness row under the run's name, and the session's transcript with a first turn ended and a word
+  // liveness row under the run's name, and the session's transcript with a first send ended and a word
   // still queued, so the round goes on.
   let mut program = std::process::Command::new("sleep").arg("30").spawn().unwrap();
   let identity = agent_host::identity::ProcessIdentity::of(program.id() as i32).unwrap();
@@ -1779,7 +1784,7 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
     .await;
   scratch
     .run(
-      r#"INSERT INTO "turn_liveness" ("execution", "run", "line", "session", "phase", "pane", "program_pid",
+      r#"INSERT INTO "run_liveness" ("execution", "run", "line", "session", "phase", "pane", "program_pid",
            "program_birth", "records", "opened_at", "written_at")
          VALUES ('own-80', 'job-80', 'worker', 'session-80', 'working', $1, $2, $3, $4, $5, $5)"#,
       vec![
@@ -1802,7 +1807,7 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
     ],
   );
 
-  // The process before left the first assistant line filed, as a live turn's writer does.
+  // The process before left the first assistant line filed, as a live send's writer does.
   scratch
     .run(
       r#"INSERT INTO "agent_log" ("agent", "run", "at", "kind", "text", "job_id", "source_id", "source_block")
@@ -1811,10 +1816,10 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
     )
     .await;
 
-  // Every pass, again and again, leaves the turn of a round still going kept, and its job running.
+  // Every pass, again and again, leaves the send of a round still going kept, and its job running.
   for _ in 0..3 {
     every_pass(&ground).await;
-    assert!(kept_now(&scratch, "job-80").await, "no pass lets go of a turn whose round goes on");
+    assert!(kept_now(&scratch, "job-80").await, "no pass lets go of a send whose round goes on");
   }
 
   assert_eq!(job_state(&scratch, 80).await.0, "running");
@@ -1823,7 +1828,7 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
   going.abort();
   let _ = going.await;
 
-  let row = in_flight_turns(&scratch).await.into_iter().find(|turn| turn.run == "job-80");
+  let row = in_flight_sends(&scratch).await.into_iter().find(|send| send.run == "job-80");
 
   assert!(row.is_some(), "the launch's row outlives its process");
   assert_eq!(
@@ -1833,9 +1838,9 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
       .map(|found| (found.execution, found.pane)),
     Some(("own-80".to_owned(), Some(pane.clone())))
   );
-  // A liveness row whose records cannot be read is an error naming the run, never a turn with no pane.
+  // A liveness row whose records cannot be read is an error naming the run, never a send with no pane.
   scratch
-    .run(r#"UPDATE "turn_liveness" SET "records" = 'not json' WHERE "run" = 'job-80'"#, vec![])
+    .run(r#"UPDATE "run_liveness" SET "records" = 'not json' WHERE "run" = 'job-80'"#, vec![])
     .await;
 
   let why = own_pane(scratch.db(), "job-80").await.expect_err("the records cannot be read");
@@ -1843,7 +1848,7 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
   assert!(why.contains("job-80") && why.contains("records"), "{why}");
   scratch
     .run(
-      r#"UPDATE "turn_liveness" SET "records" = $1 WHERE "run" = 'job-80'"#,
+      r#"UPDATE "run_liveness" SET "records" = $1 WHERE "run" = 'job-80'"#,
       vec![json!([transcript]).to_string().into()],
     )
     .await;
@@ -1851,7 +1856,7 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
   assert_eq!(at_start(&ground).await.unwrap(), 1);
 
   // The next process holds no thrown-away session of its own, and still answers the carried one's state by
-  // its id while the turn goes on (docs/sessions.md, 「A restart hands the session over」).
+  // its id while the send goes on (docs/sessions.md, 「A restart hands the session over」).
   let restarted = HerdrSessions::new(places.clone());
 
   assert!(
@@ -1864,7 +1869,7 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
   );
 
   // A word said to the job's session, which this process does not hold, takes the job's road and is never
-  // refused as ended: it goes into the picked-up turn while its program reads working, at once where the turn
+  // refused as ended: it goes into the picked-up send while its program reads working, at once where the send
   // already listens and otherwise on the pass that offers kept words again (docs/agent-control.md, 「Words for a
   // running job」).
   scratch
@@ -1905,7 +1910,7 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
   }
 
-  assert!(typed(&herdr), "the word went into the picked-up turn: {:?}", herdr.prompts());
+  assert!(typed(&herdr), "the word went into the picked-up send: {:?}", herdr.prompts());
 
   let unhanded = || async {
     scratch
@@ -1924,10 +1929,10 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
   }
 
-  assert_eq!(unhanded().await, 0, "a word the turn took is no longer kept for its next turn");
+  assert_eq!(unhanded().await, 0, "a word the send took is no longer kept for its next send");
 
-  // A note added to the job's item while it runs reaches the same turn: the job service's event pass reads its
-  // `note.created`, keeps it for the job and hands it to the picked-up turn behind the paragraph naming it a
+  // A note added to the job's item while it runs reaches the same send: the job service's event pass reads its
+  // `note.created`, keeps it for the job and hands it to the picked-up send behind the paragraph naming it a
   // note of the item (docs/agent-control.md, 「Words for a running job」).
   let (peers, vars) = crate::support::peers::stand().await;
   let note = "Also update the operator's guide.";
@@ -1964,7 +1969,7 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
   }
 
-  assert!(noted(&herdr), "the note went into the picked-up turn: {:?}", herdr.prompts());
+  assert!(noted(&herdr), "the note went into the picked-up send: {:?}", herdr.prompts());
 
   for _ in 0..600 {
     if unhanded().await == 0 {
@@ -1974,7 +1979,7 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
   }
 
-  assert_eq!(unhanded().await, 0, "a note the turn took is no longer kept for its next turn");
+  assert_eq!(unhanded().await, 0, "a note the send took is no longer kept for its next send");
 
   // The job's report ends with what it was told while it ran: the word and the note, each as said.
   let report = agency_jobs::words::report(scratch.db(), 80).await.unwrap().expect("a report of words");
@@ -1985,14 +1990,14 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
     every_pass(&ground).await;
     assert!(
       kept_now(&scratch, "job-80").await,
-      "the adopted turn stays kept while its round goes on"
+      "the adopted send stays kept while its round goes on"
     );
   }
 
   assert_eq!(job_state(&scratch, 80).await.0, "running", "the job goes on across the start");
   assert_eq!(slot_now(&ground, &held.token).await.state, "active");
 
-  // What the turn writes while it is carried is filed as it goes, so the log a screen follows moves rather
+  // What the send writes while it is carried is filed as it goes, so the log a screen follows moves rather
   // than standing at the line the restart left, and the line the process before filed is not filed again.
   transcribe(
     &transcript,
@@ -2010,14 +2015,14 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
 
   assert!(
     logged(&scratch, "job-80", "A look under way.").await,
-    "the picked-up turn's log follows it as it goes"
+    "the picked-up send's log follows it as it goes"
   );
   assert_eq!(
     logged_count(&scratch, "job-80", "Started; a check runs.").await,
     1,
     "a line the process before filed is not filed again"
   );
-  assert!(kept_now(&scratch, "job-80").await, "the log follows while the turn still runs");
+  assert!(kept_now(&scratch, "job-80").await, "the log follows while the send still runs");
 
   // The queued word is taken and answered, and the round ends: the job ends with its report.
   let now = now_ms();
@@ -2033,7 +2038,7 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
     ],
   );
 
-  // The job's end is written as its turn's end is handed back, and the turn is let go after it.
+  // The job's end is written as its send's end is handed back, and the send is let go after it.
   for _ in 0..80 {
     if job_state(&scratch, 80).await.0 != "running" && !kept_now(&scratch, "job-80").await {
       break;
@@ -2058,14 +2063,14 @@ async fn a_job_s_turn_in_a_pane_of_its_own_stays_kept_through_every_pass_and_is_
 
   assert!(
     !herdr.panes().iter().any(|one| one.id == pane),
-    "the pane of its own is closed with the turn"
+    "the pane of its own is closed with the send"
   );
 
   let _ = program.kill();
   let _ = program.wait();
 }
 
-// A pane of its own a kept turn went out in, its program this test's own process, which stands while the test
+// A pane of its own a kept send went out in, its program this test's own process, which stands while the test
 // runs, and its transcript the one given.
 fn own_pane_of(transcript: &std::path::Path, started_at: i64) -> OwnPane {
   let identity = agent_host::identity::ProcessIdentity::of(std::process::id() as i32).unwrap();
@@ -2090,7 +2095,7 @@ fn own_pane_of(transcript: &std::path::Path, started_at: i64) -> OwnPane {
 }
 
 #[test]
-fn a_turn_in_a_pane_of_its_own_its_program_never_took_is_lost_however_long_the_program_stands() {
+fn a_send_in_a_pane_of_its_own_its_program_never_took_is_lost_however_long_the_program_stands() {
   let home = tempfile::tempdir().unwrap();
   let transcript = home.path().join("session.jsonl");
   let began = now_ms() - 60_000;
@@ -2099,16 +2104,16 @@ fn a_turn_in_a_pane_of_its_own_its_program_never_took_is_lost_however_long_the_p
   // No transcript at all: the program never took the words.
   assert_eq!(standing_in_pane(&pane), Standing::Lost);
 
-  // Words of an earlier turn before the execution began say nothing of this one.
+  // Words of an earlier send before the execution began say nothing of this one.
   transcribe(
     &transcript,
     &[
-      json!({ "type": "user", "timestamp": stamp(began - 10_000), "message": { "content": "an older turn" } }),
+      json!({ "type": "user", "timestamp": stamp(began - 10_000), "message": { "content": "an older send" } }),
     ],
   );
   assert_eq!(standing_in_pane(&pane), Standing::Lost);
 
-  // Once the words stand in the transcript since the execution began, the turn goes on while its program does.
+  // Once the words stand in the transcript since the execution began, the send goes on while its program does.
   transcribe(
     &transcript,
     &[json!({ "type": "user", "timestamp": stamp(began + 10), "message": { "content": "the work" } })],
@@ -2117,27 +2122,27 @@ fn a_turn_in_a_pane_of_its_own_its_program_never_took_is_lost_however_long_the_p
 }
 
 #[tokio::test]
-async fn an_adopted_turn_no_job_holds_is_cut_at_the_bound_of_an_adopted_turn() {
+async fn an_adopted_send_no_job_holds_is_cut_at_the_bound_of_an_adopted_send() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = ground(&scratch, home.path());
-  let bound = policy::resident_turn::RESIDENT_TURN.adopted_bound_minutes as i64 * 60_000;
-  let mut turn = in_flight("voyager-run", "voyager", 1, Some(7), None, None);
+  let bound = policy::resident_run::RESIDENT_RUN.adopted_bound_minutes as i64 * 60_000;
+  let mut send = in_flight("voyager-run", "voyager", Some(7), None, None);
 
-  assert_eq!(over_bound(&ground, &turn, turn.started_at + bound - 1).await, None);
+  assert_eq!(over_bound(&ground, &send, send.started_at + bound - 1).await, None);
 
-  let cut = over_bound(&ground, &turn, turn.started_at + bound).await.expect("cut at the bound");
+  let cut = over_bound(&ground, &send, send.started_at + bound).await.expect("cut at the bound");
 
   assert!(cut.contains(&(bound / 60_000).to_string()), "the reason names the bound: {cut}");
 
-  // A job's turn is held to the job's own bound, which is no shorter here, and marks its job stopped.
-  turn.job = Some(5);
+  // A job's send is held to the job's own bound, which is no shorter here, and marks its job stopped.
+  send.job = Some(5);
   running_job(&scratch, 5, now_ms()).await;
-  assert_eq!(over_bound(&ground, &turn, turn.started_at + bound - 1).await, None);
+  assert_eq!(over_bound(&ground, &send, send.started_at + bound - 1).await, None);
 }
 
 #[tokio::test]
-async fn a_turn_its_pane_of_its_own_never_took_is_ended_at_start_and_a_job_s_is_launched_again() {
+async fn a_send_its_pane_of_its_own_never_took_is_ended_at_start_and_a_job_s_is_launched_again() {
   use agency_jobs::control::work::{RESUMED, resume_launches};
 
   let scratch = Scratch::new().await;
@@ -2147,7 +2152,7 @@ async fn a_turn_its_pane_of_its_own_never_took_is_ended_at_start_and_a_job_s_is_
 
   crate::support::rows::repository(scratch.db(), "worker-a", "/checkouts/worker-a", &[]).await;
 
-  // Two turns in panes of their own whose programs never took their words: a research run's, which no job
+  // Two sends in panes of their own whose programs never took their words: a research run's, which no job
   // holds, and a job's. Each program stands — this process — and each transcript holds nothing since its
   // execution began.
   let identity = agent_host::identity::ProcessIdentity::of(std::process::id() as i32).unwrap();
@@ -2170,7 +2175,7 @@ async fn a_turn_its_pane_of_its_own_never_took_is_ended_at_start_and_a_job_s_is_
       .await;
     scratch
       .run(
-        r#"INSERT INTO "turn_liveness" ("execution", "run", "line", "session", "phase", "program_pid",
+        r#"INSERT INTO "run_liveness" ("execution", "run", "line", "session", "phase", "program_pid",
              "program_birth", "records", "opened_at", "written_at")
            VALUES ($1, $2, 'worker', 's', 'working', $3, $4, $5, $6, $6)"#,
         vec![
@@ -2184,20 +2189,20 @@ async fn a_turn_its_pane_of_its_own_never_took_is_ended_at_start_and_a_job_s_is_
       )
       .await;
 
-    keep(scratch.db(), &in_flight(run, agent, 1, Some(7), None, job)).await;
+    keep(scratch.db(), &in_flight(run, agent, Some(7), None, job)).await;
   }
 
   running_job(&scratch, 7191, began).await;
   scratch
-    .run(r#"UPDATE "jobs" SET "turn_words" = 'the work' WHERE "id" = 7191"#, vec![])
+    .run(r#"UPDATE "jobs" SET "owed_words" = 'the work' WHERE "id" = 7191"#, vec![])
     .await;
 
-  let mut ended = ground.events.subscribe::<TurnEnded>();
+  let mut ended = ground.events.subscribe::<SessionChanged>();
 
   assert_eq!(at_start(&ground).await.unwrap(), 2);
 
-  // The research run's turn ends failed for its caller, and the job's is let go: neither is kept, and each
-  // execution the turn opened is closed.
+  // The research run's send ends failed for its caller, and the job's is let go: neither is kept, and each
+  // execution the send opened is closed.
   assert!(!kept_now(&scratch, "research-1").await);
   assert!(!kept_now(&scratch, "job-7191").await);
   assert_eq!(
@@ -2210,11 +2215,12 @@ async fn a_turn_its_pane_of_its_own_never_took_is_ended_at_start_and_a_job_s_is_
     0
   );
 
-  let end = ended.ready().expect("the research run's end is published");
+  let changed = ended.ready().expect("the research run's end is published");
+  let end = changed.end.expect("an end");
 
-  assert_eq!(end.session, "voyager@worker");
-  assert!(end.end.reason.unwrap_or_default().contains("no record its program keeps names it"));
-  assert!(ended.ready().is_none(), "the job's turn publishes no end: its job goes on");
+  assert_eq!(changed.session, "voyager@worker");
+  assert!(end.reason.unwrap_or_default().contains("no record its program keeps names it"));
+  assert!(ended.ready().is_none(), "the job's send publishes no end: its job goes on");
 
   // The job is launched again from the words it keeps, carried before the pass that ends a job left running
   // reads it, so that pass leaves it. This ground stands no places, so the launch itself ends failed saying so.
@@ -2238,11 +2244,11 @@ async fn a_turn_its_pane_of_its_own_never_took_is_ended_at_start_and_a_job_s_is_
   assert!(!report.contains(agency_jobs::control::work::REAPED), "the job was not reaped: {report}");
 }
 
-// The place a run in a pane of its own keeps for its hooks outlives a restart while that run is a turn kept in
-// flight, so its stops stay held for the rest of the turn, and is ended with that turn's end; one whose run
-// is no turn in flight is ended by the sweep (docs/agent-control.md, 「What a resident turn reads」).
+// The place a run in a pane of its own keeps for its hooks outlives a restart while that run is a send kept in
+// flight, so its stops stay held for the rest of the send, and is ended with that send's end; one whose run
+// is no send in flight is ended by the sweep (docs/agent-control.md, 「What a resident send reads」).
 #[tokio::test]
-async fn a_hooks_place_of_a_turn_kept_in_flight_outlives_the_sweep_and_ends_with_its_turn() {
+async fn a_hooks_place_of_a_send_kept_in_flight_outlives_the_sweep_and_ends_with_its_send() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = ground(&scratch, home.path());
@@ -2254,12 +2260,12 @@ async fn a_hooks_place_of_a_turn_kept_in_flight_outlives_the_sweep_and_ends_with
     agency_server::door::place_run::begin_run(&place.path, run, "a job", now_ms(), Default::default())
       .unwrap();
   }
-  keep(scratch.db(), &in_flight("job-51", "worker-a", 71, None, None, Some(51))).await;
+  keep(scratch.db(), &in_flight("job-51", "worker-a", None, None, Some(51))).await;
 
   assert_eq!(agency_server::apart_places::sweep(&ground).await, 1);
   assert!(
     agency_server::apart_places::is_apart_place(&data, &going),
-    "the running turn's place is kept"
+    "the running send's place is kept"
   );
   assert!(
     !agency_server::apart_places::is_apart_place(&data, &left),
@@ -2268,11 +2274,11 @@ async fn a_hooks_place_of_a_turn_kept_in_flight_outlives_the_sweep_and_ends_with
 
   agency_server::apart_places::end_run_places(&ground, "job-51", "worker-a").await;
 
-  assert!(!going_place.path.exists(), "the place ends with its turn");
+  assert!(!going_place.path.exists(), "the place ends with its send");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_s_turn_read_in_its_hooks_place_has_its_pane_of_its_own_closed_once_its_end_is_handed_back() {
+async fn a_job_s_send_read_in_its_hooks_place_has_its_pane_of_its_own_closed_once_its_end_is_handed_back() {
   use crate::support::common::herdr::HerdrModel;
 
   let scratch = Scratch::new().await;
@@ -2289,10 +2295,10 @@ async fn a_job_s_turn_read_in_its_hooks_place_has_its_pane_of_its_own_closed_onc
   crate::support::rows::repository(scratch.db(), "worker-a", "/checkouts/worker-a", &[]).await;
   running_job(&scratch, 44, now_ms() - 20 * 60 * 1000).await;
 
-  // The job's turn as the worker line sends it: its program in a pane of its own, its hooks writing into a place
-  // of the run's own, where the program wrote its end while no process carried the turn.
+  // The job's send as the worker line sends it: its program in a pane of its own, its hooks writing into a place
+  // of the run's own, where the program wrote its end while no process carried the send.
   let (_, place) = apart_place(&ground, "worker-a@run:17");
-  let (transcript, payload) = claude_code_turn(&place, "job-44", now_ms() - 60_000, program.id());
+  let (transcript, payload) = claude_code_send(&place, "job-44", now_ms() - 60_000, program.id());
   let (_, pane) = herdr.workspace("a job", serde_json::Value::Null, Some(&["program"]));
 
   scratch
@@ -2308,7 +2314,7 @@ async fn a_job_s_turn_read_in_its_hooks_place_has_its_pane_of_its_own_closed_onc
     .await;
   scratch
     .run(
-      r#"INSERT INTO "turn_liveness" ("execution", "run", "line", "session", "phase", "pane", "records",
+      r#"INSERT INTO "run_liveness" ("execution", "run", "line", "session", "phase", "pane", "records",
            "opened_at", "written_at")
          VALUES ('own-44', 'job-44', 'worker', 's', 'working', $1, $2, $3, $3)"#,
       vec![pane.clone().into(), json!([transcript]).to_string().into(), now_ms().into()],
@@ -2318,7 +2324,7 @@ async fn a_job_s_turn_read_in_its_hooks_place_has_its_pane_of_its_own_closed_onc
     scratch.db(),
     &InFlight {
       session: "worker-a@run:17".into(),
-      ..in_flight("job-44", "worker-a", 64, None, None, Some(44))
+      ..in_flight("job-44", "worker-a", None, None, Some(44))
     },
   )
   .await;
@@ -2327,16 +2333,16 @@ async fn a_job_s_turn_read_in_its_hooks_place_has_its_pane_of_its_own_closed_onc
   assert_eq!(at_start(&ground).await.unwrap(), 1);
   assert!(
     !herdr.panes().iter().any(|one| one.id == pane),
-    "the pane of its own is closed with the turn read in its place"
+    "the pane of its own is closed with the send read in its place"
   );
 
   let _ = program.kill();
   let _ = program.wait();
 }
 
-// A job's turn as the worker line sends it, left going by the process before: its program, `program`, in a pane
+// A job's send as the worker line sends it, left going by the process before: its program, `program`, in a pane
 // of its own that its execution's liveness row names, its hooks writing into a place of the run's own that
-// records no program of its own, and the words of its turn kept on its row. Answers the place, the transcript and
+// records no program of its own, and the words of its send kept on its row. Answers the place, the transcript and
 // the hooks' payload.
 async fn job_in_a_pane_of_its_own(
   scratch: &Scratch,
@@ -2353,13 +2359,13 @@ async fn job_in_a_pane_of_its_own(
   running_job(scratch, id, now_ms() - 20 * 60 * 1000).await;
   scratch
     .run(
-      r#"UPDATE "jobs" SET "turn_words" = 'the stage''s words' WHERE "id" = $1"#,
+      r#"UPDATE "jobs" SET "owed_words" = 'the stage''s words' WHERE "id" = $1"#,
       vec![id.into()],
     )
     .await;
 
   let (_, place) = apart_place(ground, &session);
-  let (transcript, payload) = claude_code_turn(&place, &run, began, program);
+  let (transcript, payload) = claude_code_send(&place, &run, began, program);
 
   std::fs::remove_file(place.path.join("running.json")).unwrap();
   scratch
@@ -2377,7 +2383,7 @@ async fn job_in_a_pane_of_its_own(
     .await;
   scratch
     .run(
-      r#"INSERT INTO "turn_liveness" ("execution", "run", "line", "session", "phase", "pane", "program_pid",
+      r#"INSERT INTO "run_liveness" ("execution", "run", "line", "session", "phase", "pane", "program_pid",
            "program_birth", "records", "opened_at", "written_at")
          VALUES ($1, $2, 'worker', 's', 'working', 'w9:p2', $3, $4, $5, $6, $6)"#,
       vec![
@@ -2394,7 +2400,7 @@ async fn job_in_a_pane_of_its_own(
     scratch.db(),
     &InFlight {
       session,
-      ..in_flight(&run, "worker-a", 90, None, None, Some(id))
+      ..in_flight(&run, "worker-a", None, None, Some(id))
     },
   )
   .await;
@@ -2403,7 +2409,7 @@ async fn job_in_a_pane_of_its_own(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_s_turn_read_in_its_hooks_place_goes_on_across_the_restart_while_its_pane_s_program_runs() {
+async fn a_job_s_send_read_in_its_hooks_place_goes_on_across_the_restart_while_its_pane_s_program_runs() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = crate::piped::piped(seeded(scratch.db(), home.path()).await);
@@ -2417,9 +2423,9 @@ async fn a_job_s_turn_read_in_its_hooks_place_goes_on_across_the_restart_while_i
   assert!(program_stands(&place, own_pane(scratch.db(), "job-91").await.unwrap().as_ref()));
   assert_eq!(at_start(&ground).await.unwrap(), 1);
 
-  // The place records no program, so a wait reading it there would end the turn within the looks a gone
+  // The place records no program, so a wait reading it there would end the send within the looks a gone
   // program is confirmed on: the job is still running past them.
-  let policy = &policy::resident_turn::RESIDENT_TURN;
+  let policy = &policy::resident_run::RESIDENT_RUN;
   let looks = std::time::Duration::from_millis(policy.inbox_poll_ms * u64::from(policy.gone_looks + 2));
   let past = std::time::Instant::now() + looks;
 
@@ -2430,7 +2436,7 @@ async fn a_job_s_turn_read_in_its_hooks_place_goes_on_across_the_restart_while_i
   assert_eq!(job_state(&scratch, 91).await, ("running".to_owned(), None));
   assert!(program.try_wait().unwrap().is_none(), "the program goes on");
 
-  // The program ends its turn: the job ends with its report.
+  // The program ends its send: the job ends with its report.
   claude_code_answers(&place, &transcript, &payload, "The stage's report.");
 
   for _ in 0..80 {
@@ -2451,7 +2457,7 @@ async fn a_job_s_turn_read_in_its_hooks_place_goes_on_across_the_restart_while_i
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_s_turn_whose_program_did_not_outlive_the_restart_goes_out_again_on_its_session() {
+async fn a_job_s_send_whose_program_did_not_outlive_the_restart_goes_out_again_on_its_session() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
@@ -2459,7 +2465,7 @@ async fn a_job_s_turn_whose_program_did_not_outlive_the_restart_goes_out_again_o
   let mut program = std::process::Command::new("sleep").arg("30").spawn().unwrap();
   let checkout = home.path().join("worker-a");
 
-  // A git checkout on no item's branch, so the turn launched again carries no preamble bundle.
+  // A git checkout on no item's branch, so the send launched again carries no preamble bundle.
   std::fs::create_dir_all(&checkout).unwrap();
   crate::support::git::git(&["-C", &crate::support::git::at(&checkout), "init", "--quiet"]);
   crate::support::rows::repository(scratch.db(), "worker-a", &checkout.to_string_lossy(), &[]).await;
@@ -2476,33 +2482,33 @@ async fn a_job_s_turn_whose_program_did_not_outlive_the_restart_goes_out_again_o
   program.kill().unwrap();
   program.wait().unwrap();
 
-  let mut turn = in_flight_turns(&scratch).await.pop().unwrap();
+  let mut send = in_flight_sends(&scratch).await.pop().unwrap();
 
-  turn.key = Some("job-92-worker-a@run:92".into());
-  keep(scratch.db(), &turn).await;
+  send.key = Some("job-92-worker-a@run:92".into());
+  keep(scratch.db(), &send).await;
 
   assert!(!program_stands(&place, own_pane(scratch.db(), "job-92").await.unwrap().as_ref()));
   assert_eq!(at_start(&ground).await.unwrap(), 1);
 
-  // A send repeated under the turn's key, as a pipeline apart makes it, reads the end as let go, naming the
+  // A send repeated under the send's key, as a pipeline apart makes it, reads the end as let go, naming the
   // session the job goes on in.
-  let end = agency_server::turn_keys::kept(scratch.db(), "worker-a@run:92", "job-92-worker-a@run:92")
+  let end = agency_server::send_keys::kept(scratch.db(), "worker-a@run:92", "job-92-worker-a@run:92")
     .await
     .unwrap()
     .end;
 
   assert_eq!(
-    (end["ending"].as_str(), end["continues"].as_str()),
-    (Some(agency_server::turn_pickup::LET_GO), Some("session-s"))
+    (end.ending.as_deref(), end.continues.as_deref()),
+    (Some(agency_server::run_pickup::LET_GO), Some("session-s"))
   );
 
-  // The turn is no longer kept, and the job, still running, keeps the session its program worked in and the
-  // resume words ahead of its turn's, for the launches after the pickup to carry it on.
-  assert!(in_flight_turns(&scratch).await.is_empty());
+  // The send is no longer kept, and the job, still running, keeps the session its program worked in and the
+  // resume words ahead of its send's, for the launches after the pickup to carry it on.
+  assert!(in_flight_sends(&scratch).await.is_empty());
 
   let row = store::one(
     scratch.db(),
-    r#"SELECT "state", "review_session", "turn_words" FROM "jobs" WHERE "id" = 92"#,
+    r#"SELECT "state", "review_session", "owed_words" FROM "jobs" WHERE "id" = 92"#,
     vec![],
   )
   .await
@@ -2517,12 +2523,12 @@ async fn a_job_s_turn_whose_program_did_not_outlive_the_restart_goes_out_again_o
     ("deepseek", "deepseek-flash", "session-s")
   );
   assert_eq!(
-    row.try_get::<String>("", "turn_words").unwrap(),
-    format!("{}\n\nthe stage's words", policy::resident_turn::RESIDENT_TURN.resumed_words)
+    row.try_get::<String>("", "owed_words").unwrap(),
+    format!("{}\n\nthe stage's words", policy::resident_run::RESIDENT_RUN.resumed_words)
   );
 
-  // The launches after the pickup carry the job on: its turn goes out on the session its program worked in,
-  // the resume words ahead of its own, and the job ends the turn with its report.
+  // The launches after the pickup carry the job on: its send goes out on the session its program worked in,
+  // the resume words ahead of its own, and the job ends the send with its report.
   let sessions = crate::support::stand_in::StandIn::answering(&[("The stage's report.", "session-s")]);
 
   assert_eq!(agency_jobs::control::work::resume_launches(&ground, Some(sessions.clone())).await, 1);
@@ -2535,13 +2541,13 @@ async fn a_job_s_turn_whose_program_did_not_outlive_the_restart_goes_out_again_o
     tokio::time::sleep(std::time::Duration::from_millis(25)).await;
   }
 
-  let turns = sessions.turns();
+  let sends = sessions.sends();
 
-  assert_eq!(turns.len(), 1, "{turns:?}");
-  assert_eq!((turns[0].0.as_str(), turns[0].1.as_deref()), ("deepseek", Some("session-s")));
+  assert_eq!(sends.len(), 1, "{sends:?}");
+  assert_eq!((sends[0].0.as_str(), sends[0].1.as_deref()), ("deepseek", Some("session-s")));
   assert_eq!(
-    turns[0].2,
-    format!("{}\n\nthe stage's words", policy::resident_turn::RESIDENT_TURN.resumed_words)
+    sends[0].2,
+    format!("{}\n\nthe stage's words", policy::resident_run::RESIDENT_RUN.resumed_words)
   );
   assert_eq!(
     job_state(&scratch, 92).await,
@@ -2549,14 +2555,14 @@ async fn a_job_s_turn_whose_program_did_not_outlive_the_restart_goes_out_again_o
   );
 }
 
-// A job's turn that outlived agency's restart and ended on the new server keeps the session its program worked
-// in for the review's next turn, exactly as an end the launching process read itself keeps it: the session, the
+// A job's send that outlived agency's restart and ended on the new server keeps the session its program worked
+// in for the review's next send, exactly as an end the launching process read itself keeps it: the session, the
 // road and the effort its own record names, with the account and the command key the job's row holds carried
-// over, since no record of the program states them. An earlier turn's session never stands in its place, and a
-// turn that ends failed or cut keeps it as one that answers does
-// (docs/sessions.md, 「A restart hands the session over」; docs/job-review.md, 「The turns the review asks for」).
+// over, since no record of the program states them. An earlier send's session never stands in its place, and a
+// send that ends failed or cut keeps it as one that answers does
+// (docs/sessions.md, 「A restart hands the session over」; docs/job-review.md, 「The sends the review asks for」).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_s_turn_picked_up_and_answered_keeps_its_session_for_the_next_turn() {
+async fn a_job_s_send_picked_up_and_answered_keeps_its_session_for_the_next_send() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = crate::piped::piped(seeded(scratch.db(), home.path()).await);
@@ -2567,7 +2573,7 @@ async fn a_job_s_turn_picked_up_and_answered_keeps_its_session_for_the_next_turn
 
   let (place, transcript, payload) = job_in_a_pane_of_its_own(&scratch, &ground, 93, program.id()).await;
 
-  // The program worked on the road the job takes now, and the session an earlier turn left stands on the row.
+  // The program worked on the road the job takes now, and the session an earlier send left stands on the row.
   on_the_job_s_road(&scratch, 93).await;
   let earlier = json!({
     "provider": "claude-code",
@@ -2584,7 +2590,7 @@ async fn a_job_s_turn_picked_up_and_answered_keeps_its_session_for_the_next_turn
     )
     .await;
 
-  // The turn's answer is in its transcript when the server starts: its end is handed back there and then.
+  // The send's answer is in its transcript when the server starts: its end is handed back there and then.
   claude_code_answers(&place, &transcript, &payload, "The stage's report.");
 
   assert_eq!(at_start(&ground).await.unwrap(), 1);
@@ -2592,7 +2598,7 @@ async fn a_job_s_turn_picked_up_and_answered_keeps_its_session_for_the_next_turn
   assert_eq!(
     job_state(&scratch, 93).await,
     ("reviewing".to_owned(), Some("The stage's report.".to_owned())),
-    "an answered turn goes to its review, however it was picked up"
+    "an answered send goes to its review, however it was picked up"
   );
   assert_eq!(
     kept_session(&scratch, 93).await,
@@ -2604,7 +2610,7 @@ async fn a_job_s_turn_picked_up_and_answered_keeps_its_session_for_the_next_turn
       "effort": "high",
       "prefix": "key-1",
     }),
-    "the session its program worked in, on the road that turn went out with"
+    "the session its program worked in, on the road that send went out with"
   );
 
   let kept: agency_server::job_listener::Resumed =
@@ -2619,18 +2625,18 @@ async fn a_job_s_turn_picked_up_and_answered_keeps_its_session_for_the_next_turn
       },
       Some("high"),
     ),
-    "the review's next turn goes on in it rather than opening a fresh session: {kept:?}"
+    "the review's next send goes on in it rather than opening a fresh session: {kept:?}"
   );
 
   let _ = program.kill();
   let _ = program.wait();
 }
 
-// The same turn ending failed instead of answering, with nothing standing on the row: the session it worked in is
-// kept just the same, so the job's end names its reason and the next turn is not thrown onto a fresh session for
+// The same send ending failed instead of answering, with nothing standing on the row: the session it worked in is
+// kept just the same, so the job's end names its reason and the next send is not thrown onto a fresh session for
 // want of a name.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_s_turn_picked_up_and_failed_keeps_its_session_for_the_next_turn() {
+async fn a_job_s_send_picked_up_and_failed_keeps_its_session_for_the_next_send() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = crate::piped::piped(seeded(scratch.db(), home.path()).await);
@@ -2643,7 +2649,7 @@ async fn a_job_s_turn_picked_up_and_failed_keeps_its_session_for_the_next_turn()
 
   on_the_job_s_road(&scratch, 94).await;
 
-  // The turn's own record says how it came out: it went in, and the failure that ended the program closed it.
+  // The send's own record says how it came out: it went in, and the failure that ended the program closed it.
   started(&place, "j", "job-94");
   append(&place, json!({ "kind": "failed", "id": "j", "text": "the engine refused the session" }));
   append(&place, json!({ "kind": "end", "id": "j" }));
@@ -2652,7 +2658,7 @@ async fn a_job_s_turn_picked_up_and_failed_keeps_its_session_for_the_next_turn()
 
   let (state, report) = job_state(&scratch, 94).await;
 
-  assert_eq!(state, "ended", "a turn that ended failed ends its job rather than reporting");
+  assert_eq!(state, "ended", "a send that ended failed ends its job rather than reporting");
   assert!(
     report.as_deref().is_some_and(|why| why.contains("the engine refused the session")),
     "its failure is what the job is told: {report:?}"
@@ -2675,12 +2681,12 @@ async fn a_job_s_turn_picked_up_and_failed_keeps_its_session_for_the_next_turn()
   let _ = program.wait();
 }
 
-// A job's turn a standing program in its thrown-away session's place carried, as agency's restart left it while the
-// gateway in front of its road restarted: the program took the turn and wrote a step of it, and the hook of the
+// A job's send a standing program in its thrown-away session's place carried, as agency's restart left it while the
+// gateway in front of its road restarted: the program took the send and wrote a step of it, and the hook of the
 // request that failed then closed the place's run before the step and the error reached the transcript. The
-// turn's open row is the standing program's, which names the session it went out on and no pane of its own.
+// send's open row is the standing program's, which names the session it went out on and no pane of its own.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_s_turn_a_standing_program_carried_failing_on_its_restarting_road_keeps_its_session_and_waits()
+async fn a_job_s_send_a_standing_program_carried_failing_on_its_restarting_road_keeps_its_session_and_waits()
  {
   use agency_server::door::place_run::record_call;
   use agency_server::lines::place::FAILURE_KIND;
@@ -2697,13 +2703,13 @@ async fn a_job_s_turn_a_standing_program_carried_failing_on_its_restarting_road_
   running_job(&scratch, 95, now_ms() - 20 * 60 * 1000).await;
   scratch
     .run(
-      r#"UPDATE "jobs" SET "turn_words" = 'the stage''s words', "roads" = $1 WHERE "id" = 95"#,
+      r#"UPDATE "jobs" SET "owed_words" = 'the stage''s words', "roads" = $1 WHERE "id" = 95"#,
       vec![r#"[{"provider":"registered","model":"example-q4","account":null}]"#.into()],
     )
     .await;
 
   let (_, place) = apart_place(&ground, &session);
-  let (transcript, payload) = claude_code_turn(&place, "job-95", began, program.id());
+  let (transcript, payload) = claude_code_send(&place, "job-95", began, program.id());
 
   scratch
     .run(
@@ -2721,7 +2727,7 @@ async fn a_job_s_turn_a_standing_program_carried_failing_on_its_restarting_road_
     .await;
   scratch
     .run(
-      r#"INSERT INTO "turn_liveness" ("execution", "run", "line", "session", "phase", "pane", "program_pid",
+      r#"INSERT INTO "run_liveness" ("execution", "run", "line", "session", "phase", "pane", "program_pid",
            "program_birth", "records", "opened_at", "written_at")
          VALUES ('resident-95', 'job-95', 'worker', 's', 'working', 'w9:p2', $1, $2, $3, $4, $4)"#,
       vec![
@@ -2736,7 +2742,7 @@ async fn a_job_s_turn_a_standing_program_carried_failing_on_its_restarting_road_
     scratch.db(),
     &InFlight {
       session,
-      ..in_flight("job-95", "worker-a", 90, None, None, Some(95))
+      ..in_flight("job-95", "worker-a", None, None, Some(95))
     },
   )
   .await;
@@ -2774,14 +2780,14 @@ async fn a_job_s_turn_a_standing_program_carried_failing_on_its_restarting_road_
       kept["effort"].as_str(),
     ),
     (Some("registered"), Some("example-q4"), Some("s"), Some("high")),
-    "the session the standing program worked in is kept for the job's next turn: {kept}"
+    "the session the standing program worked in is kept for the job's next send: {kept}"
   );
 
   let _ = program.kill();
   let _ = program.wait();
 }
 
-// The turn's execution row naming the road the job takes, as the job's own order puts it on it.
+// The send's execution row naming the road the job takes, as the job's own order puts it on it.
 async fn on_the_job_s_road(scratch: &Scratch, id: i64) {
   scratch
     .run(

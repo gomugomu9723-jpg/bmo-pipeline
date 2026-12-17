@@ -4,7 +4,7 @@
 //! stop words noted on its item as its handoff, which the item's next job opens on, on another agent's launch
 //! as much as the same one's; and, carried on a backend of the test's own over the session contract, a running
 //! job whose model changed under its review asks the session it leaves on that session's own road, the new
-//! session's first turn opening on what it wrote, and a stopped job's relaunch sending its first turn on the
+//! session's first send opening on what it wrote, and a stopped job's relaunch sending its first send on the
 //! handoff the stopped session wrote.
 
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use agency_jobs::control::work::{handed_over, launched};
 use agency_jobs::job_handoff::{Handoff, Source, ahead, answered, from_log};
-use agency_jobs::job_review::Turn as ReviewTurn;
+use agency_jobs::job_review::ReviewSend;
 use agency_server::control::{Front, router};
 use agency_server::door::execution::cancelled;
 use agency_server::job_listener::Resumed;
@@ -20,7 +20,7 @@ use agency_server::lines::place::Place;
 use agency_server::now_ms;
 use agency_server::run_log::lines::Line;
 use agency_server::run_log::{RunLog, Target};
-use agency_server::turn_pickup::{InFlight, at_start, keep};
+use agency_server::run_pickup::{InFlight, at_start, keep};
 use agent_session::Scope;
 use policy::job_handoff::JOB_HANDOFF;
 use serde_json::{Value, json};
@@ -146,7 +146,7 @@ async fn a_session_that_cannot_be_asked_leaves_what_its_job_stood_on_and_not_its
     "Part 2, implementation",
     "Part 2, verification",
   ];
-  let repeated = "No turn of the job took the words now, so they stay kept.";
+  let repeated = "No send of the job took the words now, so they stay kept.";
   let mut log = run_log(7);
 
   job_row(&scratch, 7, "helper", &base, &stages, 4).await;
@@ -159,7 +159,7 @@ async fn a_session_that_cannot_be_asked_leaves_what_its_job_stood_on_and_not_its
     )
     .await;
 
-  // The pass stops at the first word no turn took, so only that one is marked waiting and the word after it is
+  // The pass stops at the first word no send took, so only that one is marked waiting and the word after it is
   // kept without a mark of its own; both stayed out.
   for (word, told) in [
     ("Please also cover the empty case.", "waiting"),
@@ -272,7 +272,7 @@ async fn a_job_that_did_no_work_leaves_a_handoff_that_says_so_and_does_not_echo_
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = seeded_with(scratch.db(), home.path(), &Default::default()).await;
-  let note = "The turn's road stopped answering, so it goes out again on the next road.";
+  let note = "The send's road stopped answering, so it goes out again on the next road.";
 
   job_row(&scratch, 9, "helper", &home.path().join("nowhere").to_string_lossy(), &[], 1).await;
   scratch.run(r#"UPDATE "jobs" SET "review_round" = 1 WHERE "id" = 9"#, vec![]).await;
@@ -337,8 +337,8 @@ async fn a_stopped_job_s_answer_is_noted_as_its_handoff_and_the_item_s_next_job_
   crate::support::rows::harness(scratch.db()).await;
   std::fs::create_dir_all(home.path().join("helper")).unwrap();
 
-  // A running job of item 42 whose turn goes on in its program, picked up as agency's start picks it up. The
-  // program stands until the test ends, so the pickup waits on the turn's record however late the stop comes.
+  // A running job of item 42 whose send goes on in its program, picked up as agency's start picks it up. The
+  // program stands until the test ends, so the pickup waits on the send's record however late the stop comes.
   let _program = program::running(&place);
   let now = now_ms();
 
@@ -362,7 +362,6 @@ async fn a_stopped_job_s_answer_is_noted_as_its_handoff_and_the_item_s_next_job_
     scratch.db(),
     &InFlight {
       session: "worker-01@worker".into(),
-      turn: 1,
       run: "job-8".into(),
       key: None,
       agent: "worker-01".into(),
@@ -389,7 +388,7 @@ async fn a_stopped_job_s_answer_is_noted_as_its_handoff_and_the_item_s_next_job_
   };
 
   append(
-    json!({ "kind": "start", "id": "j", "name": "job-8", "title": "a turn", "at": 1, "typed": false }),
+    json!({ "kind": "start", "id": "j", "name": "job-8", "title": "a send", "at": 1, "typed": false }),
   );
   at_start(&ground).await.unwrap();
 
@@ -424,7 +423,7 @@ async fn a_stopped_job_s_answer_is_noted_as_its_handoff_and_the_item_s_next_job_
   )
   .await;
 
-  assert!(program.await.unwrap(), "the stop reached the job's turn");
+  assert!(program.await.unwrap(), "the stop reached the job's send");
   assert_eq!((status, stopped["state"].as_str()), (200, Some("stopped")), "{stopped}");
 
   // Its answer stands on the item as a note of the handoff's own kind.
@@ -517,7 +516,7 @@ async fn a_running_job_whose_model_changed_opens_its_next_session_on_the_handoff
   let handoff =
     "Done: stage one, the parser reads the new field. Found: the fixture lacks it. Left: stage two.";
 
-  // The job's last turn answered on Claude Code's model; its agent's road now goes out on DeepSeek's.
+  // The job's last send answered on Claude Code's model; its agent's road now goes out on DeepSeek's.
   job_on(&scratch, home.path(), 9, 90, "# item 90\n\nDo the work.").await;
   scratch
     .run(
@@ -543,7 +542,7 @@ async fn a_running_job_whose_model_changed_opens_its_next_session_on_the_handoff
     &ground,
     Some(sessions.clone()),
     9,
-    Some(ReviewTurn {
+    Some(ReviewSend {
       words: "Do stage two now.".to_owned(),
       resume: Some(left),
       fresh: false,
@@ -551,7 +550,7 @@ async fn a_running_job_whose_model_changed_opens_its_next_session_on_the_handoff
   )
   .await
   .unwrap()
-  .expect("the turn's end");
+  .expect("the send's end");
 
   assert_eq!(
     ended.2.as_deref().map(|report| report.starts_with("Stage two is done.")),
@@ -561,18 +560,18 @@ async fn a_running_job_whose_model_changed_opens_its_next_session_on_the_handoff
 
   // The session left is asked first, on its own road and resumed by its id; the new road's session opens on
   // what it wrote, ahead of the job's prompt and the review's words.
-  let turns = sessions.turns();
+  let sends = sessions.sends();
 
-  assert_eq!(turns.len(), 2, "{turns:?}");
-  assert_eq!((turns[0].0.as_str(), turns[0].1.as_deref()), ("claude-code", Some("left-1")));
-  assert_eq!(turns[0].2, JOB_HANDOFF.instruction);
-  assert_ne!(turns[1].0, "claude-code", "the next turn goes out on the road the model changed to");
-  assert_eq!(turns[1].1, None, "the next road opens a session of its own");
-  assert!(turns[1].2.starts_with("# item 90\n\n## The last session's handoff\n"), "{}", turns[1].2);
+  assert_eq!(sends.len(), 2, "{sends:?}");
+  assert_eq!((sends[0].0.as_str(), sends[0].1.as_deref()), ("claude-code", Some("left-1")));
+  assert_eq!(sends[0].2, JOB_HANDOFF.instruction);
+  assert_ne!(sends[1].0, "claude-code", "the next send goes out on the road the model changed to");
+  assert_eq!(sends[1].1, None, "the next road opens a session of its own");
+  assert!(sends[1].2.starts_with("# item 90\n\n## The last session's handoff\n"), "{}", sends[1].2);
   assert!(
-    turns[1].2.find(handoff).unwrap() < turns[1].2.find("Do stage two now.").unwrap(),
+    sends[1].2.find(handoff).unwrap() < sends[1].2.find("Do stage two now.").unwrap(),
     "{}",
-    turns[1].2
+    sends[1].2
   );
 
   // The handoff stands on the item, written by the session itself.
@@ -586,7 +585,7 @@ async fn a_running_job_whose_model_changed_opens_its_next_session_on_the_handoff
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stopped_job_s_relaunch_sends_its_first_turn_on_the_handoff_the_stopped_session_wrote() {
+async fn a_stopped_job_s_relaunch_sends_its_first_send_on_the_handoff_the_stopped_session_wrote() {
   let scratch = Scratch::new().await;
   crate::support::rows::harness(scratch.db()).await;
   let home = tempfile::tempdir().unwrap();
@@ -642,7 +641,7 @@ async fn a_stopped_job_s_relaunch_sends_its_first_turn_on_the_handoff_the_stoppe
 
   assert_eq!(status, 201, "{created}");
 
-  // Its first turn carried on the test's own backend: the new session's first words open on the handoff.
+  // Its first send carried on the test's own backend: the new session's first words open on the handoff.
   let prompt: String = store::one(
     scratch.db(),
     r#"SELECT "prompt" FROM "jobs" WHERE "id" = $1"#,
@@ -661,21 +660,21 @@ async fn a_stopped_job_s_relaunch_sends_its_first_turn_on_the_handoff_the_stoppe
   launched(&ground, Some(sessions.clone()), 12, None)
     .await
     .unwrap()
-    .expect("the turn's end");
+    .expect("the send's end");
 
-  let turns = sessions.turns();
+  let sends = sessions.sends();
 
-  assert_eq!(turns.len(), 1, "{turns:?}");
-  assert_eq!(turns[0].1, None, "the relaunch opens a session of its own");
+  assert_eq!(sends.len(), 1, "{sends:?}");
+  assert_eq!(sends[0].1, None, "the relaunch opens a session of its own");
   assert!(
-    turns[0].2.starts_with("# item 110\n\n## The last session's handoff\n"),
+    sends[0].2.starts_with("# item 110\n\n## The last session's handoff\n"),
     "{}",
-    turns[0].2
+    sends[0].2
   );
   assert!(
-    turns[0].2.find(handoff).unwrap() < turns[0].2.find("Carry on.").unwrap(),
+    sends[0].2.find(handoff).unwrap() < sends[0].2.find("Carry on.").unwrap(),
     "{}",
-    turns[0].2
+    sends[0].2
   );
 }
 
@@ -702,7 +701,7 @@ async fn job_on_prompt(scratch: &Scratch, id: i64, item: i64, prompt: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_review_turn_whose_session_record_is_gone_opens_on_the_handoff_its_record_composes_and_notes_it()
+async fn a_review_step_whose_session_record_is_gone_opens_on_the_handoff_its_record_composes_and_notes_it()
 {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
@@ -721,7 +720,7 @@ async fn a_review_turn_whose_session_record_is_gone_opens_on_the_handoff_its_rec
     .write(scratch.db(), said("text", "Stage one: the parser reads the new field."))
     .await;
 
-  // The job's last turn answered on the road its next turn takes, but its session's record is gone: the turn
+  // The job's last send answered on the road its next send takes, but its session's record is gone: the send
   // answers on a session of its own.
   job_on(&scratch, home.path(), 13, 130, "# item 130\n\nDo the work.").await;
 
@@ -752,7 +751,7 @@ async fn a_review_turn_whose_session_record_is_gone_opens_on_the_handoff_its_rec
     &ground,
     Some(sessions.clone()),
     13,
-    Some(ReviewTurn {
+    Some(ReviewSend {
       words: "Do stage two now.".to_owned(),
       resume: Some(left),
       fresh: false,
@@ -760,9 +759,9 @@ async fn a_review_turn_whose_session_record_is_gone_opens_on_the_handoff_its_rec
   )
   .await
   .unwrap()
-  .expect("the turn's end");
+  .expect("the send's end");
 
-  // The turn asks to continue the session, and carries the handoff its record composes for where it cannot.
+  // The send asks to continue the session, and carries the handoff its record composes for where it cannot.
   let started = sessions.started.lock().unwrap().clone();
   let Scope::Apart(apart) = &started[0].scope else { panic!("an apart session") };
 
@@ -814,11 +813,11 @@ async fn a_session_handed_over_as_its_job_ends_is_asked_for_its_handoff_first() 
 
   handed_over(&ground, sessions.as_ref(), "worker-01@apart:5").await;
 
-  let turns = sessions.turns();
+  let sends = sessions.sends();
 
-  assert_eq!(turns.len(), 1, "{turns:?}");
-  assert_eq!((turns[0].0.as_str(), turns[0].1.as_deref()), ("claude-code", Some("kept-1")));
-  assert_eq!(turns[0].2, JOB_HANDOFF.instruction);
+  assert_eq!(sends.len(), 1, "{sends:?}");
+  assert_eq!((sends[0].0.as_str(), sends[0].1.as_deref()), ("claude-code", Some("kept-1")));
+  assert_eq!(sends[0].2, JOB_HANDOFF.instruction);
 
   let notes = peers.lock().unwrap().notes.get(&140).cloned().unwrap_or_default();
 
@@ -827,7 +826,7 @@ async fn a_session_handed_over_as_its_job_ends_is_asked_for_its_handoff_first() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_review_turn_whose_prefix_moved_mid_job_asks_its_session_for_the_handoff_before_a_fresh_one_opens()
+async fn a_review_step_whose_prefix_moved_mid_job_asks_its_session_for_the_handoff_before_a_fresh_one_opens()
  {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
@@ -836,7 +835,7 @@ async fn a_review_turn_whose_prefix_moved_mid_job_asks_its_session_for_the_hando
   let ground = seeded_with(scratch.db(), home.path(), &vars).await;
   let handoff = "Done: stage one. Found: the fixture lacks the field. Left: stage two, in tests/area.rs.";
 
-  // The job's last turn answered on the road its next turn takes, but under a command whose prefix has moved
+  // The job's last send answered on the road its next send takes, but under a command whose prefix has moved
   // since: the role's prompt, its tools or its thinking changed mid-job.
   job_on(&scratch, home.path(), 15, 150, "# item 150\n\nDo the work.").await;
 
@@ -869,7 +868,7 @@ async fn a_review_turn_whose_prefix_moved_mid_job_asks_its_session_for_the_hando
     &ground,
     Some(sessions.clone()),
     15,
-    Some(ReviewTurn {
+    Some(ReviewSend {
       words: "Do stage two now.".to_owned(),
       resume: Some(left),
       fresh: false,
@@ -877,31 +876,31 @@ async fn a_review_turn_whose_prefix_moved_mid_job_asks_its_session_for_the_hando
   )
   .await
   .unwrap()
-  .expect("the turn's end");
+  .expect("the send's end");
 
-  // The turn named its session and was put back before anything went in; the session it leaves is then asked for
-  // its handoff, resumed by its id, and the turn goes out on a fresh session opening on that handoff.
-  let turns = sessions.turns();
+  // The send named its session and was put back before anything went in; the session it leaves is then asked for
+  // its handoff, resumed by its id, and the send goes out on a fresh session opening on that handoff.
+  let sends = sessions.sends();
 
-  assert_eq!(turns.len(), 3, "{turns:?}");
-  assert_eq!(turns[0].1.as_deref(), Some("left-1"), "the turn first names the job's own session");
+  assert_eq!(sends.len(), 3, "{sends:?}");
+  assert_eq!(sends[0].1.as_deref(), Some("left-1"), "the send first names the job's own session");
   assert_eq!(
-    (turns[1].1.as_deref(), turns[1].2.as_str()),
+    (sends[1].1.as_deref(), sends[1].2.as_str()),
     (Some("left-1"), JOB_HANDOFF.instruction.as_str())
   );
-  assert_eq!(turns[2].1, None, "the turn then opens a fresh session");
+  assert_eq!(sends[2].1, None, "the send then opens a fresh session");
   assert!(
-    turns[2].2.starts_with("# item 150\n\n## The last session's handoff\n"),
+    sends[2].2.starts_with("# item 150\n\n## The last session's handoff\n"),
     "{}",
-    turns[2].2
+    sends[2].2
   );
   assert!(
-    turns[2].2.find(handoff).unwrap() < turns[2].2.find("Do stage two now.").unwrap(),
+    sends[2].2.find(handoff).unwrap() < sends[2].2.find("Do stage two now.").unwrap(),
     "{}",
-    turns[2].2
+    sends[2].2
   );
 
-  // The handoff stands on the item before the fresh turn went out, written by the session itself.
+  // The handoff stands on the item before the fresh send went out, written by the session itself.
   let notes = peers.lock().unwrap().notes.get(&150).cloned().unwrap_or_default();
 
   assert_eq!(notes.len(), 1, "{notes:?}");
@@ -910,7 +909,7 @@ async fn a_review_turn_whose_prefix_moved_mid_job_asks_its_session_for_the_hando
     (Some(handoff), &json!("session"))
   );
 
-  // The session the fresh turn answered on is kept with the prefix it went out under.
+  // The session the fresh send answered on is kept with the prefix it went out under.
   let row = store::one(scratch.db(), r#"SELECT "review_session" FROM "jobs" WHERE "id" = 15"#, vec![])
     .await
     .unwrap()

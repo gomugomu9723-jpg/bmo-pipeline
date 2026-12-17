@@ -259,10 +259,10 @@ async fn a_launch_carries_the_bundle_read_now_under_the_title_and_keeps_it_off_t
   launched(&ground, Some(sessions.clone()), 31, None)
     .await
     .unwrap()
-    .expect("the turn's end");
+    .expect("the send's end");
 
-  let turns = sessions.turns();
-  let prompt = &turns[0].2;
+  let sends = sessions.sends();
+  let prompt = &sends[0].2;
   let workbench = agency_server::places::dev::workbench(&ground, "shop");
 
   assert!(prompt.starts_with(&format!("# item 310\n\n{}\n", JOB_PROMPT.bench.heading)), "{prompt}");
@@ -415,9 +415,9 @@ async fn a_launch_on_a_support_not_made_yet_tells_the_worktree_it_makes_as_a_git
   launched(&ground, Some(sessions.clone()), 35, None)
     .await
     .unwrap()
-    .expect("the turn's end");
+    .expect("the send's end");
 
-  let prompt = &sessions.turns()[0].2;
+  let prompt = &sessions.sends()[0].2;
 
   assert!(
     prompt.contains(&format!(
@@ -430,7 +430,7 @@ async fn a_launch_on_a_support_not_made_yet_tells_the_worktree_it_makes_as_a_git
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_review_turn_carried_into_a_fresh_session_opens_it_on_the_bundle_while_its_words_carry_none() {
+async fn a_review_step_carried_into_a_fresh_session_opens_it_on_the_bundle_while_its_words_carry_none() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
@@ -475,7 +475,7 @@ async fn a_review_turn_carried_into_a_fresh_session_opens_it_on_the_bundle_while
     &ground,
     Some(sessions.clone()),
     32,
-    Some(agency_jobs::job_review::Turn {
+    Some(agency_jobs::job_review::ReviewSend {
       words: "Do stage two now.".to_owned(),
       resume: Some(left),
       fresh: false,
@@ -483,7 +483,7 @@ async fn a_review_turn_carried_into_a_fresh_session_opens_it_on_the_bundle_while
   )
   .await
   .unwrap()
-  .expect("the turn's end");
+  .expect("the send's end");
 
   let started = sessions.started.lock().unwrap().clone();
   let agent_session::Scope::Apart(apart) = &started[0].scope else {
@@ -498,9 +498,9 @@ async fn a_review_turn_carried_into_a_fresh_session_opens_it_on_the_bundle_while
   assert!(opening.contains("The console stands on port 3000."), "{opening}");
   assert!(opening.ends_with("Do stage two now."), "{opening}");
 
-  let turns = sessions.turns();
+  let sends = sessions.sends();
 
-  assert!(!turns[0].2.contains(&JOB_PROMPT.bench.heading), "{}", turns[0].2);
+  assert!(!sends[0].2.contains(&JOB_PROMPT.bench.heading), "{}", sends[0].2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -527,9 +527,9 @@ async fn a_launch_carries_the_owner_s_preamble_as_the_gate_read_it_into_the_work
   launched(&ground, Some(sessions.clone()), 33, None)
     .await
     .unwrap()
-    .expect("the turn's end");
+    .expect("the send's end");
 
-  let prompt = &sessions.turns()[0].2;
+  let prompt = &sessions.sends()[0].2;
 
   assert!(
     prompt
@@ -550,7 +550,7 @@ async fn a_launch_carries_the_owner_s_preamble_as_the_gate_read_it_into_the_work
   assert_eq!(kept, greek, "the row keeps the owner's text as written");
 }
 
-// The prompt the first turn of a job of an item filed under `title` opens on, launched with `gate`.
+// The prompt the first send of a job of an item filed under `title` opens on, launched with `gate`.
 async fn opening(title: &str, gate: std::sync::Arc<dyn agency_server::peers::gate::Gate>) -> String {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
@@ -569,9 +569,9 @@ async fn opening(title: &str, gate: std::sync::Arc<dyn agency_server::peers::gat
   launched(&ground, Some(sessions.clone()), 34, None)
     .await
     .unwrap()
-    .expect("the turn's end");
+    .expect("the send's end");
 
-  sessions.turns()[0].2.clone()
+  sessions.sends()[0].2.clone()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -613,7 +613,7 @@ async fn a_seat_s_launch_works_for_the_supervisor_that_ordered_the_item() {
   repository(scratch.db(), "shop", &at(&shop), &[]).await;
   scratch
     .run(
-      r#"INSERT INTO "supervisors" ("name", "label", "session_scope", "turn_shape", "owner_account", "created_at",
+      r#"INSERT INTO "supervisors" ("name", "label", "session_scope", "prompt_shape", "owner_account", "created_at",
            "updated_at")
          VALUES ('orderer-sup', 'orderer', 'room', 'pieces', 7, 0, 0)"#,
       vec![],
@@ -646,7 +646,7 @@ async fn a_seat_s_launch_works_for_the_supervisor_that_ordered_the_item() {
   launched(&ground, Some(sessions.clone()), 34, None)
     .await
     .unwrap()
-    .expect("the turn's end");
+    .expect("the send's end");
 
   let variables = {
     let sent = sessions.sent.lock().unwrap();

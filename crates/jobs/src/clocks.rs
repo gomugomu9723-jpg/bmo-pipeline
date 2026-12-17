@@ -8,12 +8,12 @@ use agency_server::control::Front;
 use agency_server::places::Ground;
 use policy::job_notices::JOB_NOTICES;
 use policy::machine_room::MACHINE_ROOM;
-use policy::machine_turn::MACHINE_TURN;
 use policy::queue_idle::QUEUE_IDLE;
+use policy::resting::RESTING;
 
 use crate::control::work;
 use crate::places::item_sweep::{StoreCluster, Sweep};
-use crate::watches::{deploy_failures, deploy_flush, machine_turn, queue_idle};
+use crate::watches::{deploy_failures, deploy_flush, queue_idle, resting};
 use crate::{job_branches, job_leases, job_review, pipeline_store, queue, sessions};
 
 /// The jobs the process before left taken up as this one starts, before the routes stand.
@@ -29,12 +29,12 @@ pub async fn take_up(ground: &Arc<Ground>, front: &Front) {
     Err(why) => eprintln!("agency: the pipelines the store holds: {why}"),
   }
 
-  // A job whose turn had not gone out when the last process went away is launched again from what its row
+  // A job whose send had not gone out when the last process went away is launched again from what its row
   // keeps, before the pass that ends a job left running reads it (docs/api.md, 「assignments and jobs」).
   let resumed = work::resume_launches(ground, sessions::of_front(front)).await;
 
   if resumed > 0 {
-    println!("agency: {resumed} jobs whose turn had not gone out launched again");
+    println!("agency: {resumed} jobs whose send had not gone out launched again");
   }
 
   if let Some(sessions) = sessions::of_front(front) {
@@ -83,17 +83,17 @@ pub fn keep(ground: &Arc<Ground>, front: &Arc<Front>) {
     job_leases::pass(&ground.db, ground.vars()).await.map(drop).map_err(|why| why.detail)
   });
 
-  // A review waiting on its close turn, or on a stage that works on the live system, is read again at the machine
-  // turn's pace and handed over by itself (docs/job-review.md, 「The close's turn」).
+  // A review waiting on its close send, or on a stage that works on the live system, is read again at the resting
+  // pace and handed over by itself (docs/job-review.md, 「The close's send」).
   let sessions = sessions::of_front(front);
 
-  on!("machine's turn", at_once, beat(MACHINE_TURN.read_seconds), [ground, sessions], {
-    machine_turn::pass(&ground).await;
+  on!("resting jobs", at_once, beat(RESTING.read_seconds), [ground, sessions], {
+    resting::pass(&ground).await;
     // A report standing at a check this policy holds not is passed over before its waits are read again, so the
     // review goes on from where that pass leaves it (docs/job-review.md, 「The checks」).
     job_review::self_review(ground.clone(), sessions.clone()).await;
     job_review::pass_unheld_checks(ground.clone(), sessions.clone()).await;
-    job_review::owed_turns(ground, sessions).await;
+    job_review::owed_sends(ground, sessions).await;
 
     Ok(())
   });

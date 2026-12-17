@@ -7,14 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use agent_session::{
-  Apart, FaultKind, JobMark, RoadParts, Scope, SessionId, Sessions, Start, Turn, TurnContext, TurnEnd,
-  WorkParts,
+  Apart, FaultKind, JobMark, RoadParts, Scope, Send as SessionSend, SendContext, SendEnd, SessionId,
+  Sessions, Start, WorkParts,
 };
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use policy::job_handoff::JOB_HANDOFF;
 use policy::job_review::{JOB_REVIEW, Node, NodeKind, Pipeline};
-use policy::resident_turn::RESIDENT_TURN;
+use policy::resident_run::RESIDENT_RUN;
 use sea_orm::{ConnectionTrait, QueryResult, TransactionTrait, Value as DbValue};
 use serde_json::{Value, json};
 
@@ -27,7 +27,7 @@ use crate::sessions::{self, JobSessions};
 use agency_server::control::session_ops::{WorkAsk, work_of};
 use agency_server::control::{Call, Refused, Route, answer, bad, query_flag, query_number, query_text};
 use agency_server::events::Named;
-use agency_server::herdr_backend::turn_spent;
+use agency_server::herdr_backend::send_spent;
 use agency_server::now_ms;
 use agency_server::order::Entry;
 use agency_server::order_run::dispatch;
@@ -620,7 +620,7 @@ const JOB_COLUMNS: &str = r#""id", "item_id", "lease_id", "holder_name", "assign
   "review_parked", "review_waits", "review_nodes", "item_agent", "item_provider", "item_model", "stage_taken",
   "end_cause", "resumed_from""#;
 
-/// What a job's turns spent, apart, each kind none where no turn reported it; none until a turn ends
+/// What a job's sends spent, apart, each kind none where no send reported it; none until a send ends
 /// and where its road reported no figures.
 fn usage_of(row: &QueryResult) -> Result<Value, sea_orm::DbErr> {
   let figure = |column: &str| row.try_get::<Option<i64>>("", column);
@@ -809,7 +809,7 @@ pub async fn reading_reaches(ground: &Ground, supervisor: &str) -> bool {
   }
 }
 
-/// The prompt a job's worker is given, with the entries the gate's reading attaches to a turn ahead of
+/// The prompt a job's worker is given, with the entries the gate's reading attaches to a send ahead of
 /// the run, read from the brain of the supervisor the job works for: the one that ordered its item, whose account
 /// the item is filed under. The road reads a named agent's brain whole, with no room, no situation and no
 /// line to say what to pick, so a job with no instruction takes what attaches just as a lineless round
@@ -842,7 +842,7 @@ pub async fn referenced(
 
 /// The prompt every stage of a job opens on: the item as the launch read it — its title and what its work is to
 /// reach — with its instruction first where it carries one. The item's background and the words it was asked in
-/// are added to the investigation's turn alone, and its notes and the rewrites a further instruction left behind
+/// are added to the investigation's send alone, and its notes and the rewrites a further instruction left behind
 /// are no part of a launch (docs/api.md, 「assignments and jobs」).
 pub fn prompt_of(item: &Value, instruction: Option<&Value>) -> String {
   let title = item.get("title").and_then(Value::as_str).unwrap_or("the item");
@@ -1049,7 +1049,7 @@ impl Route for CreateJob {
         .and_then(|seat| seat.owner_account),
     };
     // What every stage of the plan names for its seat, kept on the job as this launch read the item: the first
-    // stage's seat is taken now, and each later stage's is taken as its turn goes out
+    // stage's seat is taken now, and each later stage's is taken as its send goes out
     // (docs/repositories.md, 「An agent an item names」).
     let resumed = if resume { Some(resumable(db, item_id).await?) } else { None };
     let pipeline = match &resumed {
@@ -1102,7 +1102,7 @@ impl Route for CreateJob {
       model: entry.model,
     });
     // The first stage runs on the seat this launch took, so its number is kept with it from the first read of
-    // the job; each later stage's seat is kept as its turn settles it (`stage_taken_of`).
+    // the job; each later stage's seat is kept as its send settles it (`stage_taken_of`).
     let taken = crate::job_review::TakenSeats::from([(
       first_stage,
       crate::job_review::TakenSeat {
@@ -1176,7 +1176,7 @@ impl Route for CreateJob {
     let id: i64 = row.try_get("", "id")?;
 
     // A job that will wait is written waiting (docs/api.md, 「assignments and jobs」), so no answer or event
-    // reads it as going out before its first turn has asked. Its kind and the seat or road it waits behind are
+    // reads it as going out before its first send has asked. Its kind and the seat or road it waits behind are
     // written with the sentence, in the same write.
     if let Some(waits) =
       first_wait(call.ground(), id, &resolution, &item_agent.role, &item_agent.name, &worker_name).await
@@ -1324,10 +1324,10 @@ async fn to_lend(ground: &Ground, item: &Value, worker: &str) -> Result<Vec<Stri
   Ok(lent)
 }
 
-/// The wait a job's first turn will begin with, judged as the job is written (docs/api.md, 「assignments and
-/// jobs」): the closed road's sentence where no road of its walk answers, as its turn will wait for a road, else
+/// The wait a job's first send will begin with, judged as the job is written (docs/api.md, 「assignments and
+/// jobs」): the closed road's sentence where no road of its walk answers, as its send will wait for a road, else
 /// the seat it waits for where the line would not let its first ask in. None where it would go straight out, or
-/// where the line could not be read, its turn then telling the wait as it begins.
+/// where the line could not be read, its send then telling the wait as it begins.
 async fn first_wait(
   ground: &Ground,
   id: i64,
@@ -1339,7 +1339,7 @@ async fn first_wait(
   let Some((taken, entry)) = resolution.going() else {
     return Some(agency_server::job_hold::Hold::bare(agency_server::job_hold::ROAD, resolution.brief()));
   };
-  // The ask its first turn makes (`OnSession::slot`), judged without being made: the same owner, road, agent
+  // The ask its first send makes (`OnSession::slot`), judged without being made: the same owner, road, agent
   // and checkout, and the same account: that of the agent its item named.
   let agent_account = match named_agent_account(&ground.db, agent).await {
     Ok(account) => account,
@@ -1382,7 +1382,7 @@ async fn first_wait(
   }
 }
 
-// The seat a job's turn asks for, as its wait and its log name it.
+// The seat a job's send asks for, as its wait and its log name it.
 fn seat_words(role: &str, agent: Option<&str>) -> String {
   match agent {
     Some(agent) => format!("the agent {agent} of the {role} role"),
@@ -1433,7 +1433,7 @@ pub async fn role_work_parts(
     .map_err(|why| why.detail)
 }
 
-// The road of a turn's parts, carried on its session's start so a route lays the same parts on the turn.
+// The road of a send's parts, carried on its session's start so a route lays the same parts on the send.
 fn parts_road(parts: &WorkParts) -> RoadParts {
   RoadParts {
     answer_tokens: parts.mapping.answer_tokens,
@@ -1456,12 +1456,12 @@ pub(crate) fn road_parts(entry: &Entry) -> RoadParts {
 
 // The jobs this process carries now, from their launch until their end is written: one waiting for a road, or
 // between one road and the next, has no live execution behind it and is still no job the process lost. Each job
-// counts the marks held on it, since a turn its end hands to the review may mark it again before the mark of the
-// turn that ended is let go.
+// counts the marks held on it, since a send its end hands to the review may mark it again before the mark of the
+// send that ended is let go.
 static CARRYING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<i64, usize>>> =
   std::sync::LazyLock::new(Default::default);
 
-/// Whether this process carries a turn of the job now, its own line's or a branch's.
+/// Whether this process carries a send of the job now, its own line's or a branch's.
 pub fn is_carrying(id: i64) -> bool {
   carrying().contains_key(&id) || crate::job_branches::carries(id)
 }
@@ -1470,7 +1470,7 @@ fn carrying() -> std::sync::MutexGuard<'static, std::collections::HashMap<i64, u
   CARRYING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-// A mark that this process carries a turn of a job, let go as it drops.
+// A mark that this process carries a send of a job, let go as it drops.
 struct Carrying(i64);
 
 impl Carrying {
@@ -1495,7 +1495,7 @@ impl Drop for Carrying {
   }
 }
 
-// The run of one job: the worker's session started, the item's turns carried across its roads, and the
+// The run of one job: the worker's session started, the item's sends carried across its roads, and the
 // job's end written, its assignment released, and an end that is no answer noted in the job's log. A job
 // ended from outside while it waited for a road keeps the end written for it. The job stays carried until its
 // end is written, so no pass that ends a job left running takes it in between.
@@ -1503,27 +1503,27 @@ async fn launch<S: Sessions + 'static>(ground: Arc<Ground>, sessions: Option<Arc
   carry(ground, sessions, id, None).await;
 }
 
-/// A turn a job's review asks for (docs/job-review.md, 「The turns the review asks for」): carried as the job's
-/// first turn is, in the job's own session where it can be resumed, and its end written as any job turn's end
+/// A send a job's review asks for (docs/job-review.md, 「The sends the review asks for」): carried as the job's
+/// first send is, in the job's own session where it can be resumed, and its end written as any job send's end
 /// is, back into the review where it answered.
-pub async fn carry_review_turn<S: Sessions + 'static>(
+pub async fn carry_review_send<S: Sessions + 'static>(
   ground: Arc<Ground>,
   sessions: Option<Arc<S>>,
   id: i64,
-  turn: crate::job_review::Turn,
+  send: crate::job_review::ReviewSend,
 ) {
-  carry(ground, sessions, id, Some(turn)).await;
+  carry(ground, sessions, id, Some(send)).await;
 }
 
-// One turn of a job carried, its end written, and the turn its review hands back carried on.
+// One send of a job carried, its end written, and the send its review hands back carried on.
 async fn carry<S: Sessions + 'static>(
   ground: Arc<Ground>,
   sessions: Option<Arc<S>>,
   id: i64,
-  turn: Option<crate::job_review::Turn>,
+  send: Option<crate::job_review::ReviewSend>,
 ) {
   let _carried = Carrying::of(id);
-  let ended = launched(&ground, sessions.clone(), id, turn).await;
+  let ended = launched(&ground, sessions.clone(), id, send).await;
 
   if was_let_go(&ended) {
     return launched_again(ground, sessions, id, Carrying::of(id)).await;
@@ -1531,44 +1531,44 @@ async fn carry<S: Sessions + 'static>(
 
   let handed = finish(&ground, sessions.clone(), id, ended).await;
 
-  agency_server::places::base_mains::after_turn(&ground);
-  agency_server::places::workspace::after_turn(&ground);
+  agency_server::places::base_mains::after_send(&ground);
+  agency_server::places::workspace::after_send(&ground);
 
   if let (Some(sessions), Some(handed)) = (sessions, handed) {
     crate::job_review::carried_on(ground, sessions, id, handed).await;
   }
 }
 
-/// The words of the turn a job carries, kept on its row until that turn comes back from its session, or let go
-/// (docs/api.md, 「assignments and jobs」): a server that starts launches a job whose turn had not gone out again
+/// The words of the send a job carries, kept on its row until that send comes back from its session, or let go
+/// (docs/api.md, 「assignments and jobs」): a server that starts launches a job whose send had not gone out again
 /// from them. A store that would not take them is said and stops nothing.
-pub(crate) async fn keep_turn_words(db: &sea_orm::DatabaseConnection, id: i64, words: Option<&str>) {
+pub(crate) async fn keep_owed_words(db: &sea_orm::DatabaseConnection, id: i64, words: Option<&str>) {
   if let Err(why) = run(
     db,
-    r#"UPDATE "jobs" SET "turn_words" = $1 WHERE "id" = $2"#,
+    r#"UPDATE "jobs" SET "owed_words" = $1 WHERE "id" = $2"#,
     vec![words.map(str::to_owned).into(), id.into()],
   )
   .await
   {
-    eprintln!("job {id}: the words of its turn were not kept: {why}");
+    eprintln!("job {id}: the words of its send were not kept: {why}");
   }
 }
 
-// The words of the turn a job carries, as its row keeps them.
-async fn kept_turn_words(db: &sea_orm::DatabaseConnection, id: i64) -> Option<String> {
-  one(db, r#"SELECT "turn_words" FROM "jobs" WHERE "id" = $1"#, vec![id.into()])
+// The words of the send a job carries, as its row keeps them.
+async fn kept_owed_words(db: &sea_orm::DatabaseConnection, id: i64) -> Option<String> {
+  one(db, r#"SELECT "owed_words" FROM "jobs" WHERE "id" = $1"#, vec![id.into()])
     .await
     .ok()
     .flatten()?
-    .try_get::<Option<String>>("", "turn_words")
+    .try_get::<Option<String>>("", "owed_words")
     .ok()
     .flatten()
 }
 
-/// Every job whose turn had not gone out when the process before this one went away, launched again from what
+/// Every job whose send had not gone out when the process before this one went away, launched again from what
 /// its row keeps (docs/api.md, 「assignments and jobs」): one still `starting`, one `running` with the words of
-/// a turn that never came back from its session, and one `reviewing` whose review's turn was still taking its
-/// checkout back. A job this process carries, or whose turn is kept in flight for the pickup, is left; so is a
+/// a send that never came back from its session, and one `reviewing` whose review's send was still taking its
+/// checkout back. A job this process carries, or whose send is kept in flight for the pickup, is left; so is a
 /// `running` job whose checkout stands on another machine. Each is marked carried before this answers, so the
 /// pass that ends a job left running, which runs next, leaves it. Answers how many were launched again.
 pub async fn resume_launches<S: Sessions + 'static>(
@@ -1577,11 +1577,11 @@ pub async fn resume_launches<S: Sessions + 'static>(
 ) -> usize {
   let rows = match all(
     &ground.db,
-    r#"SELECT "id", "state", "worker_name", "run_name", "run_id", "report", "review_session", "turn_words"
+    r#"SELECT "id", "state", "worker_name", "run_name", "run_id", "report", "review_session", "owed_words"
        FROM "jobs"
        WHERE "state" = 'starting'
-          OR ("state" = 'running' AND "turn_words" IS NOT NULL)
-          OR ("state" = 'reviewing' AND "review_turn" IS NOT NULL AND "turn_words" IS NOT NULL)
+          OR ("state" = 'running' AND "owed_words" IS NOT NULL)
+          OR ("state" = 'reviewing' AND "review_step" IS NOT NULL AND "owed_words" IS NOT NULL)
        ORDER BY "id""#,
     vec![],
   )
@@ -1589,7 +1589,7 @@ pub async fn resume_launches<S: Sessions + 'static>(
   {
     Ok(rows) => rows,
     Err(why) => {
-      eprintln!("agency: the jobs whose turn had not gone out were not read: {why}");
+      eprintln!("agency: the jobs whose send had not gone out were not read: {why}");
       return 0;
     }
   };
@@ -1613,7 +1613,7 @@ pub async fn resume_launches<S: Sessions + 'static>(
     }
 
     if let Some(run_name) = run_name.as_deref().filter(|name| !name.is_empty())
-      && agency_server::turn_pickup::kept(&ground.db, run_name).await
+      && agency_server::run_pickup::kept(&ground.db, run_name).await
     {
       continue;
     }
@@ -1623,8 +1623,8 @@ pub async fn resume_launches<S: Sessions + 'static>(
       continue;
     }
 
-    // A turn that went out and never came back left its run in the ledger open: it is closed as cut, and the
-    // job's next turn opens its own.
+    // A send that went out and never came back left its run in the ledger open: it is closed as cut, and the
+    // job's next send opens its own.
     if state == "running" {
       cut(ground, run_id).await;
     }
@@ -1645,8 +1645,8 @@ pub async fn resume_launches<S: Sessions + 'static>(
   resumed
 }
 
-/// Whether the end of the job's turn is still to be heard: no turn of the job is carried here and the run its
-/// last turn opened stands open.
+/// Whether the end of the job's send is still to be heard: no send of the job is carried here and the run its
+/// last send opened stands open.
 pub(crate) async fn end_unheard(ground: &Ground, id: i64) -> bool {
   if is_carrying(id) {
     return false;
@@ -1668,7 +1668,7 @@ async fn run_open(db: &sea_orm::DatabaseConnection, run: Option<i64>) -> bool {
   }
 }
 
-/// The ledger run of a turn that never came back closed as cut, where it stands open.
+/// The ledger run of a send that never came back closed as cut, where it stands open.
 pub(crate) async fn cut(ground: &Ground, run: Option<i64>) {
   if let Some(run) = run
     && run_open(&ground.db, Some(run)).await
@@ -1677,9 +1677,9 @@ pub(crate) async fn cut(ground: &Ground, run: Option<i64>) {
   }
 }
 
-/// Whether the end of the turn that went out into `session` as `run_name`, with `ledger` as its run, is still to be
+/// Whether the end of the send that went out into `session` as `run_name`, with `ledger` as its run, is still to be
 /// had from that session, going there or ended unheard; an error where the session cannot be read.
-pub(crate) async fn turn_followed(
+pub(crate) async fn send_followed(
   ground: &Ground,
   sessions: &JobSessions,
   id: i64,
@@ -1687,24 +1687,24 @@ pub(crate) async fn turn_followed(
   run_name: &str,
   ledger: Option<i64>,
 ) -> Result<bool, String> {
-  let going = match sessions.turn_going(session).await {
-    Ok(going) => going.is_some_and(|(_, run)| run == run_name),
+  let going = match sessions.run_going(session).await {
+    Ok(going) => going.is_some_and(|run| run == run_name),
     Err(fault) if fault.kind == FaultKind::Unknown => false,
     Err(fault) => return Err(fault.message),
   };
-  let key = sessions::turn_key(id, &session.0);
+  let key = sessions::send_key(id, &session.0);
 
   Ok(
     going
       || (run_open(&ground.db, ledger).await
-        && agency_server::turn_keys::kept(&ground.db, &session.0, &key).await.is_some()),
+        && agency_server::send_keys::kept(&ground.db, &session.0, &key).await.is_some()),
   )
 }
 
-// Where the pipeline stands apart and was started again under a job's turn, agency carries the turn on: it goes
+// Where the pipeline stands apart and was started again under a job's send, agency carries the send on: it goes
 // in the job's session under the job's run name, or ended there while nothing here heard it. The job is then
-// carried again, waiting on that turn under the key it went out under, and its end written as a turn picked up
-// is. Answers whether the job's turn is so followed, or cannot yet be told apart from one that is.
+// carried again, waiting on that send under the key it went out under, and its end written as a send picked up
+// is. Answers whether the job's send is so followed, or cannot yet be told apart from one that is.
 async fn reattached(ground: &Ground, id: i64) -> bool {
   if crate::agency::apart().is_none() {
     return false;
@@ -1719,7 +1719,7 @@ async fn reattached(ground: &Ground, id: i64) -> bool {
     return false;
   };
   let session = SessionId(session);
-  match turn_followed(ground, &sessions, id, &session, &run_name, member["runId"].as_i64()).await {
+  match send_followed(ground, &sessions, id, &session, &run_name, member["runId"].as_i64()).await {
     Ok(true) => {}
     Ok(false) => return false,
     Err(why) => {
@@ -1734,9 +1734,9 @@ async fn reattached(ground: &Ground, id: i64) -> bool {
     job: id,
     item: member["itemId"].as_i64(),
   };
-  let words = kept_turn_words(&ground.db, id).await.unwrap_or(prompt);
+  let words = kept_owed_words(&ground.db, id).await.unwrap_or(prompt);
 
-  println!("job {id}: its turn in {} is waited on again", session.0);
+  println!("job {id}: its send in {} is waited on again", session.0);
 
   tokio::spawn(async move {
     let Some(over) = sessions.over() else { return };
@@ -1770,7 +1770,7 @@ async fn reattached(ground: &Ground, id: i64) -> bool {
       }
       Err(fault) => {
         kept.left(&ground.db).await;
-        TurnEnd::failed(run_name, fault.message, None)
+        SendEnd::failed(run_name, fault.message, None)
       }
     };
     let _carried = carried;
@@ -1779,16 +1779,16 @@ async fn reattached(ground: &Ground, id: i64) -> bool {
       crate::job_review::session_left(&ground.db, id, taken, &end).await;
     }
 
-    job_turn_ended(&ground, id, end).await;
+    job_send_ended(&ground, id, end).await;
   });
 
   true
 }
 
-// A job's turn carried again from the words its row keeps, the job marked carried meanwhile: a job that never
-// reported carries its first turn; one that did, or that keeps a session to continue as a job whose program did
-// not outlive the restart does, carries its turn as one its review asks for, on the session it keeps.
-// Boxed, since the launch it makes comes back here where agency lets its turn go.
+// A job's send carried again from the words its row keeps, the job marked carried meanwhile: a job that never
+// reported carries its first send; one that did, or that keeps a session to continue as a job whose program did
+// not outlive the restart does, carries its send as one its review asks for, on the session it keeps.
+// Boxed, since the launch it makes comes back here where agency lets its send go.
 fn go_again<S: Sessions + 'static>(
   ground: Arc<Ground>,
   sessions: Option<Arc<S>>,
@@ -1800,34 +1800,34 @@ fn go_again<S: Sessions + 'static>(
     let _carried = carried;
 
     if continues {
-      crate::job_review::resumed_turn(ground, sessions, id).await;
+      crate::job_review::resumed_send(ground, sessions, id).await;
     } else {
       launch(ground, sessions, id).await;
     }
   })
 }
 
-// What a turn comes to where agency let it go at its restart and the pipeline, standing apart, lived on: no end of
+// What a send comes to where agency let it go at its restart and the pipeline, standing apart, lived on: no end of
 // the job, which goes out again.
-const LET_GO: &str = "agency let the job's turn go at its restart";
+const LET_GO: &str = "agency let the job's send go at its restart";
 
-// Whether a send's end is agency's word that it let the turn go. In agency's own process no send lives to hear it.
-fn let_go(end: &TurnEnd) -> bool {
-  crate::agency::apart().is_some() && end.ending.as_deref() == Some(agency_server::turn_pickup::LET_GO)
+// Whether a send's end is agency's word that it let the send go. In agency's own process no send lives to hear it.
+fn let_go(end: &SendEnd) -> bool {
+  crate::agency::apart().is_some() && end.ending.as_deref() == Some(agency_server::run_pickup::LET_GO)
 }
 
 pub(crate) fn was_let_go(ended: &Result<Option<Ended>, String>) -> bool {
   matches!(ended, Err(why) if why == LET_GO)
 }
 
-// What agency's own process keeps of a turn it let go, kept here: the session its program worked in for the job's
-// next turn, with the words that open it, and the job's kept words left for that turn where no program took them.
+// What agency's own process keeps of a send it let go, kept here: the session its program worked in for the job's
+// next send, with the words that open it, and the job's kept words left for that send where no program took them.
 async fn settle_let_go(
   ground: &Ground,
   id: i64,
   taken: &Road,
   effort: Option<String>,
-  end: &TurnEnd,
+  end: &SendEnd,
   kept: crate::job_words::Carried,
   run_name: &str,
 ) {
@@ -1844,7 +1844,7 @@ async fn settle_let_go(
     prefix: None,
   };
 
-  crate::job_review::keep_resumption(&ground.db, id, &worked, &RESIDENT_TURN.resumed_words).await;
+  crate::job_review::keep_resumption(&ground.db, id, &worked, &RESIDENT_RUN.resumed_words).await;
   kept.taken(&ground.db, id, run_name).await;
 }
 
@@ -1862,7 +1862,7 @@ async fn launched_again<S: Sessions + 'static>(
   tokio::spawn(go_again(ground, sessions, id, continues, carried));
 }
 
-// Whether a job that goes out again goes on as a turn its review asks for: it has reported, or keeps a session to
+// Whether a job that goes out again goes on as a send its review asks for: it has reported, or keeps a session to
 // continue.
 async fn keeps_a_session(db: &sea_orm::DatabaseConnection, id: i64) -> bool {
   one(db, r#"SELECT "report", "review_session" FROM "jobs" WHERE "id" = $1"#, vec![id.into()])
@@ -1878,7 +1878,7 @@ async fn keeps_a_session(db: &sea_orm::DatabaseConnection, id: i64) -> bool {
 
 /// What a job launched again after agency's restart says in its log.
 pub const RESUMED: &str =
-  "agency restarted before this job's turn went out, so the job is launched again from what its row keeps.";
+  "agency restarted before this job's send went out, so the job is launched again from what its row keeps.";
 
 // Whether a job's checkout stands on another machine, whose runs are no record this machine keeps.
 async fn on_node(ground: &Ground, worker: &str) -> bool {
@@ -1890,14 +1890,14 @@ async fn on_node(ground: &Ground, worker: &str) -> bool {
     .is_some_and(|node| !node.trim().is_empty())
 }
 
-/// A job's turn that ended after the process that launched it went away, ended as the launch would have
-/// ended it (docs/api.md, 「assignments and jobs」): its run closed with the turn's end, the job ended with
+/// A job's send that ended after the process that launched it went away, ended as the launch would have
+/// ended it (docs/api.md, 「assignments and jobs」): its run closed with the send's end, the job ended with
 /// its report, its assignment released, its lease returned and its end told to the room.
-pub async fn job_turn_ended(ground: &Ground, id: i64, end: agent_session::TurnEnd) {
+pub async fn job_send_ended(ground: &Ground, id: i64, end: agent_session::SendEnd) {
   let ledger = match job(&ground.db, id).await {
     Ok((member, _)) => member["runId"].as_i64().unwrap_or_default(),
     Err(why) => {
-      eprintln!("job {id}: its turn's end was not written: {}", why.error);
+      eprintln!("job {id}: its send's end was not written: {}", why.error);
       return;
     }
   };
@@ -1911,7 +1911,7 @@ pub async fn job_turn_ended(ground: &Ground, id: i64, end: agent_session::TurnEn
   let carried = Carrying::of(id);
   let handed = finish(ground, None::<Arc<JobSessions>>, id, Ok(Some(ended))).await;
 
-  // A stage moved to another seat while its turn was picked up goes on at the new seat, as a turn the process
+  // A stage moved to another seat while its send was picked up goes on at the new seat, as a send the process
   // that launched it carried would have.
   if let (Some(handed), Some(sessions)) = (handed, sessions::of_ground(ground)) {
     tokio::spawn(async move {
@@ -1922,13 +1922,13 @@ pub async fn job_turn_ended(ground: &Ground, id: i64, end: agent_session::TurnEn
   }
 }
 
-/// What the end of a branch's turn taken up from the process before comes to, its run closed with it: an error that
-/// sends the branch out again where agency let the turn go, or its road stopped answering for a while, as while
+/// What the end of a branch's send taken up from the process before comes to, its run closed with it: an error that
+/// sends the branch out again where agency let the send go, or its road stopped answering for a while, as while
 /// agency's gateway restarts.
-pub(crate) async fn branch_turn_taken_up(
+pub(crate) async fn branch_send_taken_up(
   ground: &Ground,
   ledger: i64,
-  end: agent_session::TurnEnd,
+  end: agent_session::SendEnd,
 ) -> Result<Option<Ended>, String> {
   let unserved = road::stopped_answering(&end, JOB_WORK_KEY).is_some_and(|stopped| {
     matches!(
@@ -1938,7 +1938,7 @@ pub(crate) async fn branch_turn_taken_up(
   });
 
   if let_go(&end) || unserved {
-    closed(ground, ledger, agency_server::run_sweep::CUT, None, turn_spent(&end)).await;
+    closed(ground, ledger, agency_server::run_sweep::CUT, None, send_spent(&end)).await;
 
     return Err(LET_GO.to_owned());
   }
@@ -1946,15 +1946,15 @@ pub(crate) async fn branch_turn_taken_up(
   Ok(Some(ended_of(ground, ledger, end).await))
 }
 
-// A job's turn picked up across agency's restart that ended on its road unable to serve now — the connection
-// refused or a server error, as while agency's gateway restarts — ends no job, as the live carrying's turn does
-// not (docs/sessions.md, 「A restart hands the session over」): the road is left with its block, the turn's run
-// closed in the ledger, and the job kept running with the words of its next turn, the road's stop ahead of the
-// words the turn carried, to go on in the session the pickup kept once the road answers again. It goes on
+// A job's send picked up across agency's restart that ended on its road unable to serve now — the connection
+// refused or a server error, as while agency's gateway restarts — ends no job, as the live carrying's send does
+// not (docs/sessions.md, 「A restart hands the session over」): the road is left with its block, the send's run
+// closed in the ledger, and the job kept running with the words of its next send, the road's stop ahead of the
+// words the send carried, to go on in the session the pickup kept once the road answers again. It goes on
 // through the session contract where one stands, and otherwise through the launches that follow the pickup at
 // the server's start. A job asked to stop, whose road is not known or whose road no failure blocks ends as its
-// turn did. Answers whether the job waits.
-async fn waits_for_road(ground: &Ground, id: i64, ledger: i64, end: &agent_session::TurnEnd) -> bool {
+// send did. Answers whether the job waits.
+async fn waits_for_road(ground: &Ground, id: i64, ledger: i64, end: &agent_session::SendEnd) -> bool {
   let Some(stopped) = road::stopped_answering(end, JOB_WORK_KEY) else {
     return false;
   };
@@ -1991,7 +1991,7 @@ async fn waits_for_road(ground: &Ground, id: i64, ledger: i64, end: &agent_sessi
     return false;
   }
 
-  let carried = match kept_turn_words(&ground.db, id).await {
+  let carried = match kept_owed_words(&ground.db, id).await {
     Some(words) => words,
     None => match job(&ground.db, id).await {
       Ok((_, prompt)) => prompt,
@@ -2005,8 +2005,8 @@ async fn waits_for_road(ground: &Ground, id: i64, ledger: i64, end: &agent_sessi
 
   noted_line(ground, id, &line).await;
   eprintln!("job {id}: {line}");
-  closed(ground, ledger, "failed", None, turn_spent(end)).await;
-  keep_turn_words(&ground.db, id, Some(&continued(&taken, &stopped, &carried))).await;
+  closed(ground, ledger, "failed", None, send_spent(end)).await;
+  keep_owed_words(&ground.db, id, Some(&continued(&taken, &stopped, &carried))).await;
 
   if let Some(sessions) = sessions::of_ground(ground) {
     let continues = keeps_a_session(&ground.db, id).await;
@@ -2017,7 +2017,7 @@ async fn waits_for_road(ground: &Ground, id: i64, ledger: i64, end: &agent_sessi
   true
 }
 
-// A job's end written whole, however its turn came to it: a job a stop marked ends stopped with the stop's
+// A job's end written whole, however its send came to it: a job a stop marked ends stopped with the stop's
 // reason, and nothing is written where the job was ended from outside, while it waited for a road or after.
 async fn finish<S: Sessions + 'static>(
   ground: &Ground,
@@ -2026,20 +2026,20 @@ async fn finish<S: Sessions + 'static>(
   ended: Result<Option<Ended>, String>,
 ) -> Option<crate::job_review::Handover> {
   let stop = agency_server::queue::stops::job_stop_reason(&ground.db, id).await.ok().flatten();
-  // A stop over the turn outranks a move of its stage's seat: the job ends, and nothing is handed back.
+  // A stop over the send outranks a move of its stage's seat: the job ends, and nothing is handed back.
   let moved = match stop {
     Some(_) => None,
     None => agency_server::queue::stops::job_move_reason(&ground.db, id).await.ok().flatten(),
   };
-  let whole = agency_server::queue::stops::turn_was_whole(&ground.db, id).await.unwrap_or(false);
+  let whole = agency_server::queue::stops::send_was_whole(&ground.db, id).await.unwrap_or(false);
 
   let _ = agency_server::queue::stops::clear_job_stop(&ground.db, id).await;
   let _ = agency_server::queue::stops::clear_job_move(&ground.db, id).await;
-  let _ = agency_server::queue::stops::clear_turn_whole(&ground.db, id).await;
-  // The alike-call run the job's turns shared is let go with the job.
+  let _ = agency_server::queue::stops::clear_send_whole(&ground.db, id).await;
+  // The alike-call run the job's sends shared is let go with the job.
   let _ = agency_server::queue::settings::forget(
     &ground.db,
-    &agency_server::job_run::claude::turn::job_clock_key(id),
+    &agency_server::job_run::claude::send::job_clock_key(id),
   )
   .await;
 
@@ -2065,8 +2065,8 @@ async fn finish<S: Sessions + 'static>(
     (Some(why), ended) => {
       let ended = ended.ok().flatten();
 
-      // The turn's answer to the stop words is the job's handoff (docs/sessions.md, 「The handoff a job's
-      // session leaves」); a turn that ended with none leaves its run log instead.
+      // The send's answer to the stop words is the job's handoff (docs/sessions.md, 「The handoff a job's
+      // session leaves」); a send that ended with none leaves its run log instead.
       handoff_noted(ground, id, &ended).await;
 
       let spent = ended.and_then(|(_, _, _, spent)| spent);
@@ -2080,18 +2080,18 @@ async fn finish<S: Sessions + 'static>(
     (None, Err(why)) => ("stopped".to_owned(), Some("failed".to_owned()), Some(why), None),
   };
 
-  // What was said into the job's turn while it ran stands in its report, read off its run's own log.
+  // What was said into the job's send while it ran stands in its report, read off its run's own log.
   let report = match crate::words::with_words(&ground.db, id, report.clone()).await {
     Ok(report) => report,
     Err(why) => {
-      eprintln!("job {id}: the words said into its turn were not added to its report: {}", why.detail);
+      eprintln!("job {id}: the words said into its send were not added to its report: {}", why.detail);
 
       report
     }
   };
 
-  // An answered turn ends no job: its report goes to the job's review (docs/job-review.md), and where the stage
-  // it reports ran on, the next stage's turn is handed back here for the caller that stands the places to carry it
+  // An answered send ends no job: its report goes to the job's review (docs/job-review.md), and where the stage
+  // it reports ran on, the next stage's send is handed back here for the caller that stands the places to carry it
   // (docs/job-review.md, 「A stage that is not examined runs on」).
   if state == "ended" && outcome.is_none() {
     return crate::job_review::reported(
@@ -2109,9 +2109,9 @@ async fn finish<S: Sessions + 'static>(
   None
 }
 
-// A job whose stage was asked to move to another seat while its turn was carried (docs/job-review.md, 「A stage
-// moved to another seat」): the turn is cut and what it did is dropped, and the job goes on at the same stage. The
-// stage is handed back to be carried on its new seat, a new session opening on the words the cut turn went out
+// A job whose stage was asked to move to another seat while its send was carried (docs/job-review.md, 「A stage
+// moved to another seat」): the send is cut and what it did is dropped, and the job goes on at the same stage. The
+// stage is handed back to be carried on its new seat, a new session opening on the words the cut send went out
 // with, which carry the handoff last noted ahead of them, in the same checkout.
 async fn moved_on(
   ground: &Ground,
@@ -2127,21 +2127,21 @@ async fn moved_on(
 
   let (member, prompt) = job(&ground.db, id).await.ok()?;
 
-  // The cancellation raised over the turn's run to ask it to end is taken back, or the next turn's name would
+  // The cancellation raised over the send's run to ask it to end is taken back, or the next send's name would
   // be refused.
   if let Some(name) = member["runName"].as_str().filter(|name| !name.is_empty()) {
     let _ = agency_server::queue::cancels::take_back(&ground.db, name).await;
   }
 
-  // The words the cut turn went out with stand as the new seat's words, with no handoff noted afresh from what the
-  // cut turn answered or its log: what it did is dropped.
-  let carried = kept_turn_words(&ground.db, id).await.unwrap_or(prompt);
+  // The words the cut send went out with stand as the new seat's words, with no handoff noted afresh from what the
+  // cut send answered or its log: what it did is dropped.
+  let carried = kept_owed_words(&ground.db, id).await.unwrap_or(prompt);
   let words = carried;
-  // A turn that went out on words of its own, which carry the job's prompt, goes on in a new session opened on those
-  // words; a turn that continued a session of its stage goes on in a new one on the job's record of that stage.
+  // A send that went out on words of its own, which carry the job's prompt, goes on in a new session opened on those
+  // words; a send that continued a session of its stage goes on in a new one on the job's record of that stage.
   let fresh = whole;
 
-  keep_turn_words(&ground.db, id, Some(&words)).await;
+  keep_owed_words(&ground.db, id, Some(&words)).await;
   noted_line(ground, id, why).await;
   println!("job {id}: {why}");
   publish(ground, "job.changed", member);
@@ -2154,7 +2154,7 @@ async fn moved_on(
   })
 }
 
-// What a turn spent added to its job's row, where the job goes on after it.
+// What a send spent added to its job's row, where the job goes on after it.
 pub(crate) async fn spent_added(db: &sea_orm::DatabaseConnection, id: i64, spent: Option<Spent>) {
   let Some(spent) = spent else { return };
 
@@ -2179,11 +2179,11 @@ pub(crate) async fn spent_added(db: &sea_orm::DatabaseConnection, id: i64, spent
   )
   .await
   {
-    eprintln!("job {id}: what its turn spent was not added: {why}");
+    eprintln!("job {id}: what its send spent was not added: {why}");
   }
 }
 
-// The handoff of a turn asked to end, its answer or else the job's run log, noted on the job's item.
+// The handoff of a send asked to end, its answer or else the job's run log, noted on the job's item.
 async fn handoff_noted(ground: &Ground, id: i64, ended: &Option<Ended>) -> crate::job_handoff::Handoff {
   let answer = ended.as_ref().and_then(|(state, outcome, report, _)| {
     (state == "ended" && outcome.is_none()).then_some(report.as_deref()).flatten()
@@ -2207,7 +2207,7 @@ async fn job_handoff_noted(ground: &Ground, id: i64, handoff: &crate::job_handof
   }
 }
 
-/// A job's end written: its state, outcome and report, what its last turn spent added to the rest, the check due
+/// A job's end written: its state, outcome and report, what its last send spent added to the rest, the check due
 /// let go with it, its slot given back, its assignment released, and its end delivered to its item's orderer
 /// (docs/api.md, 「assignments and jobs」).
 pub(crate) async fn written_end(
@@ -2222,8 +2222,8 @@ pub(crate) async fn written_end(
 
   println!("job {id}: ended {state}, outcome {}", outcome.as_deref().unwrap_or("answered"));
 
-  // What the job's turns kept between them goes with the job: a word that its work is done no turn's end took, and
-  // the mark of the words its reports told. A turn's end reads both, so they are let go here and nowhere sooner.
+  // What the job's sends kept between them goes with the job: a word that its work is done no send's end took, and
+  // the mark of the words its reports told. A send's end reads both, so they are let go here and nowhere sooner.
   let _ = crate::job_review::forget_said(&ground.db, id).await;
   let _ = agency_server::queue::settings::forget(&ground.db, &crate::words::told_key(id)).await;
 
@@ -2280,8 +2280,8 @@ pub(crate) async fn written_end(
   }
 }
 
-/// What a job's turn spent added to what its earlier turns spent: `$4` the total, `$7` to `$10` the input,
-/// output, cache-read and cache-write tokens, each figure left as it stood where the turn reported none.
+/// What a job's send spent added to what its earlier sends spent: `$4` the total, `$7` to `$10` the input,
+/// output, cache-read and cache-write tokens, each figure left as it stood where the send reported none.
 pub const SPENT_ADDED: &str = r#""token_count" = COALESCE("token_count", 0) + $4,
   "input_tokens" = CASE WHEN $7::bigint IS NULL THEN "input_tokens" ELSE COALESCE("input_tokens", 0) + $7 END,
   "output_tokens" = CASE WHEN $8::bigint IS NULL THEN "output_tokens" ELSE COALESCE("output_tokens", 0) + $8 END,
@@ -2290,8 +2290,8 @@ pub const SPENT_ADDED: &str = r#""token_count" = COALESCE("token_count", 0) + $4
   "cache_write_tokens" = CASE WHEN $10::bigint IS NULL THEN "cache_write_tokens"
     ELSE COALESCE("cache_write_tokens", 0) + $10 END"#;
 
-/// What a job's turns cost added to its row, in millionths of a dollar, and the supply source its last turn took
-/// (docs/run-records.md, 「The run ledger」); nothing where the turn reported no cost and took no source.
+/// What a job's sends cost added to its row, in millionths of a dollar, and the supply source its last send took
+/// (docs/run-records.md, 「The run ledger」); nothing where the send reported no cost and took no source.
 pub async fn add_job_cost(
   db: &sea_orm::DatabaseConnection,
   id: i64,
@@ -2327,7 +2327,7 @@ fn ending(state: &str, outcome: Option<&str>) -> String {
 }
 
 /// How long after it began a job is old enough to be read as gone when no live execution stands behind it:
-/// past any launch window, so a launch still placing its turn is never mistaken for one the process lost.
+/// past any launch window, so a launch still placing its send is never mistaken for one the process lost.
 pub const REAP_GRACE_MS: i64 = 2 * 60 * 1000;
 
 /// What a stopped job's report says where its stop named no reason.
@@ -2395,11 +2395,11 @@ pub async fn reap_stale(ground: &Ground) -> Result<usize, Refused> {
       continue;
     }
 
-    // A turn kept in flight is the pickup's: it hands the job its end once the turn's record holds one.
+    // A send kept in flight is the pickup's: it hands the job its end once the send's record holds one.
     let run_name: Option<String> = row.try_get("", "run_name").ok().flatten();
 
     if let Some(run_name) = run_name.filter(|name| !name.is_empty())
-      && agency_server::turn_pickup::kept(&ground.db, &run_name).await
+      && agency_server::run_pickup::kept(&ground.db, &run_name).await
     {
       continue;
     }
@@ -2506,7 +2506,7 @@ async fn noted(ground: &Ground, id: i64, outcome: &str, why: Option<&str>) {
   });
   let text = match why.map(str::trim).filter(|why| !why.is_empty()) {
     Some(why) => format!("The job ended {outcome}: {why}"),
-    None => format!("The job ended {outcome}, and its turn gave no reason."),
+    None => format!("The job ended {outcome}, and its send gave no reason."),
   };
 
   log.write(&ground.db, Line::note(text)).await;
@@ -2514,22 +2514,22 @@ async fn noted(ground: &Ground, id: i64, outcome: &str, why: Option<&str>) {
 
 pub(crate) type Ended = (String, Option<String>, Option<String>, Option<Spent>);
 
-// What a job's report says where its turn stopped on a tool call written as text.
-const TEXT_TOOL_CALL_REPORT: &str = "The turn stopped on a tool call written as text rather than made. The \
+// What a job's report says where its send stopped on a tool call written as text.
+const TEXT_TOOL_CALL_REPORT: &str = "The send stopped on a tool call written as text rather than made. The \
   call did not run, so the job left no report. Check that the tool it called is offered to the run, then \
   run the job again.";
 
-/// The words a job's turn ended on (docs/job-review.md, 「The words」): the answer of the last turn its round spanned,
-/// so the words of a turn that ended on the job's own background work and was woken by its notice are no part of
-/// the report; the whole answer where the turn's road reads no such turns.
-fn ended_on(end: &agent_session::TurnEnd) -> Option<String> {
+/// The words a job's send ended on (docs/job-review.md, 「The words」): the answer of the last send its round spanned,
+/// so the words of a send that ended on the job's own background work and was woken by its notice are no part of
+/// the report; the whole answer where the send's road reads no such sends.
+fn ended_on(end: &agent_session::SendEnd) -> Option<String> {
   end.answers.last().map(|last| last.text.clone()).or_else(|| end.answer.clone())
 }
 
-/// What a job's end takes from its turn's end: the outcome — none where the turn answered — and the report
+/// What a job's end takes from its send's end: the outcome — none where the send answered — and the report
 /// it leaves. An answer that is a tool call written as text is no report: the call never ran and the work
 /// never happened, so the job ends failed with a line saying so rather than an empty outcome holding the
-/// call's text (docs/api.md, 「A job ends by itself as its turn ends」).
+/// call's text (docs/api.md, 「A job ends by itself as its send ends」).
 fn ended_by(
   outcome: agent_session::Outcome,
   answer: Option<String>,
@@ -2553,18 +2553,18 @@ fn ended_by(
   (outcome, report)
 }
 
-/// What carries one turn of a job on one road: the worker's session through the session contract, or a
-/// test's stand-in for it. A turn that could not be carried at all is its error; any turn that was is its
-/// end, however it ended. The entry is the road's, with the effort and answer ceiling the turn goes out on.
+/// What carries one send of a job on one road: the worker's session through the session contract, or a
+/// test's stand-in for it. A send that could not be carried at all is its error; any send that was is its
+/// end, however it ended. The entry is the road's, with the effort and answer ceiling the send goes out on.
 pub trait Carrier {
   fn carry(
     &mut self,
     taken: &Road,
     entry: &Entry,
     prompt: &str,
-  ) -> impl Future<Output = Result<TurnEnd, String>>;
+  ) -> impl Future<Output = Result<SendEnd, String>>;
 
-  /// The accounts the next turn walks, in order, as its resolution answered them (docs/provider-order.md, 「A row's
+  /// The accounts the next send walks, in order, as its resolution answered them (docs/provider-order.md, 「A row's
   /// roads, in their order」): nothing kept, unless the carrier keeps them.
   fn walks(&mut self, _accounts: Vec<String>) {}
 }
@@ -2577,13 +2577,13 @@ pub struct Carried<'a> {
   pub worker: &'a str,
   pub holder: &'a str,
   pub prompt: &'a str,
-  /// The branch of the job's fork this turn works, none for a turn of the job's own line.
+  /// The branch of the job's fork this send works, none for a send of the job's own line.
   pub branch: Option<&'a Branch>,
 }
 
-/// A branch of a job's fork as one turn of it is carried: its node, the role the node runs as and its stage number.
-/// Such a turn holds a seat, a session and a ledger run of its own, and writes none of what the job's row keeps of
-/// its own line of turns.
+/// A branch of a job's fork as one send of it is carried: its node, the role the node runs as and its stage number.
+/// Such a send holds a seat, a session and a ledger run of its own, and writes none of what the job's row keeps of
+/// its own line of sends.
 #[derive(Clone, Debug)]
 pub struct Branch {
   pub node: String,
@@ -2594,7 +2594,7 @@ pub struct Branch {
 }
 
 impl Carried<'_> {
-  // The role the turn runs as.
+  // The role the send runs as.
   async fn role(&self, ground: &Ground) -> Result<String, String> {
     match self.branch {
       Some(branch) => Ok(branch.role.clone()),
@@ -2602,7 +2602,7 @@ impl Carried<'_> {
     }
   }
 
-  // The agent the turn's stage names.
+  // The agent the send's stage names.
   async fn agent(&self, ground: &Ground) -> Option<String> {
     match self.branch {
       Some(branch) => branch.agent.clone(),
@@ -2610,14 +2610,14 @@ impl Carried<'_> {
     }
   }
 
-  // The words the turn goes out with, kept on the job's row for its own line alone.
+  // The words the send goes out with, kept on the job's row for its own line alone.
   async fn keep_words(&self, db: &sea_orm::DatabaseConnection, words: &str) {
     if self.branch.is_none() {
-      keep_turn_words(db, self.id, Some(words)).await;
+      keep_owed_words(db, self.id, Some(words)).await;
     }
   }
 
-  // The model the turn is asked on, which only the job's own line keeps.
+  // The model the send is asked on, which only the job's own line keeps.
   async fn model(&self, ground: &Ground, role: &str) -> Result<Option<Pin>, String> {
     match self.branch {
       Some(_) => Ok(None),
@@ -2626,7 +2626,7 @@ impl Carried<'_> {
   }
 }
 
-// One road a job's turn went out on, as the job keeps and answers it.
+// One road a job's send went out on, as the job keeps and answers it.
 fn road_value(taken: &Road, reason: Option<&str>) -> Value {
   json!({
     "provider": taken.provider,
@@ -2637,7 +2637,7 @@ fn road_value(taken: &Road, reason: Option<&str>) -> Value {
   })
 }
 
-// The line a job's report ends with where its turns went out on more than one road: each road it left, why,
+// The line a job's report ends with where its sends went out on more than one road: each road it left, why,
 // and the road it ended on.
 fn moved_line(roads: &[(Road, Option<String>)]) -> Option<String> {
   if roads.len() < 2 {
@@ -2710,7 +2710,7 @@ async fn kept_roads(
   }
 }
 
-/// A road a job's turn moved to inside its provider — the next Claude account, the one before it passed over
+/// A road a job's send moved to inside its provider — the next Claude account, the one before it passed over
 /// for its own failure (docs/cache-fallback.md, 「The Claude Code road is a list of accounts」) — added to
 /// the job's roads with why the one before was left.
 pub async fn add_road(ground: &Ground, id: i64, taken: &Road, reason: &str) {
@@ -2725,7 +2725,7 @@ pub async fn add_road(ground: &Ground, id: i64, taken: &Road, reason: &str) {
   )
   .await
   {
-    eprintln!("job {id}: the road its turn moved to was not written: {why}");
+    eprintln!("job {id}: the road its send moved to was not written: {why}");
   }
 }
 
@@ -2839,16 +2839,16 @@ pub(crate) async fn stop_asked(ground: &Ground, id: i64) -> bool {
       .is_some()
 }
 
-// Whether a turn is to go no further while it waits: the job's own where the job is called off; a branch's where the
-// job is stopped or the branch was, a move being of the job's own turns.
-async fn turn_off(ground: &Ground, id: i64, branch: Option<&Branch>) -> bool {
+// Whether a send is to go no further while it waits: the job's own where the job is called off; a branch's where the
+// job is stopped or the branch was, a move being of the job's own sends.
+async fn send_off(ground: &Ground, id: i64, branch: Option<&Branch>) -> bool {
   match branch {
     Some(branch) => crate::job_branches::stopped(id, &branch.node) || stop_asked(ground, id).await,
     None => called_off(ground, id).await,
   }
 }
 
-// Whether the job's stage was asked to move to another seat, its turn not yet handed back.
+// Whether the job's stage was asked to move to another seat, its send not yet handed back.
 async fn moved_away(ground: &Ground, id: i64) -> bool {
   agency_server::queue::stops::job_move_reason(&ground.db, id)
     .await
@@ -2901,7 +2901,7 @@ async fn wait_for_road(
       tokio::time::sleep(every).await;
     }
 
-    if turn_off(ground, job.id, job.branch).await {
+    if send_off(ground, job.id, job.branch).await {
       hold_job(ground, job.id, None, false).await;
 
       return Ok(false);
@@ -2924,7 +2924,7 @@ async fn wait_for_road(
       .or(Some(job.holder))
       .filter(|name| !name.is_empty());
 
-    // The road the job's next turn asks first: the one it stands on, where it stands on one.
+    // The road the job's next send asks first: the one it stands on, where it stands on one.
     let user = job_carrying(ground, job).await;
     let now = match standing {
       Some(standing) => road::for_job_on(ground, Some(&role), standing, &[], user).await?,
@@ -2947,22 +2947,22 @@ async fn wait_for_road(
   }
 }
 
-/// A job carried across its roads (docs/cache-fallback.md, 「One road resolution」): each turn goes out on
-/// the road the resolution answers for the job's worker now; a turn whose road stopped answering is carried
+/// A job carried across its roads (docs/cache-fallback.md, 「One road resolution」): each send goes out on
+/// the road the resolution answers for the job's worker now; a send whose road stopped answering is carried
 /// again on the next road, the same job in the same checkout, at most once on each provider, its prompt
 /// opened with the line saying it continues the work; where nothing in the order can answer, the job
 /// waits, held with the reason, until a provider can; and where the provider answered that it cannot serve
 /// now — a 5xx, a refused connection — the job waits for that answer's block to open, its sentence in
-/// `heldFor`, rather than ending as the turn did — unless its last turn ended on every Claude account
+/// `heldFor`, rather than ending as the send did — unless its last send ended on every Claude account
 /// refusing it, which ends the job on that login failure. The end it answers carries every road's spending
-/// and, in its report, where the job ran and why it moved, the Claude accounts its turns moved across among
+/// and, in its report, where the job ran and why it moved, the Claude accounts its sends moved across among
 /// them; none where the job was ended from outside.
 pub async fn carry_job<C: Carrier>(
   ground: &Ground,
   job: &Carried<'_>,
   carrier: &mut C,
 ) -> Result<Option<Ended>, String> {
-  // A support worker's worktree stands before any road takes its turn, since the turn's program is stood
+  // A support worker's worktree stands before any road takes its send, since the send's program is stood
   // in it and a program handed a folder that is not there never starts (docs/worker-slots.md, 「Names and
   // places」).
   agency_server::places::checkouts::ensure_support_checkout(ground, job.worker).await?;
@@ -2970,10 +2970,10 @@ pub async fn carry_job<C: Carrier>(
   let role = job.role(ground).await?;
   let item = job.model(ground, &role).await?;
   let item = item.as_ref();
-  // The fallback road of the job's agent the job moved onto, where it did, in this turn or an earlier one: it stays
-  // there to its end, so a turn of a job that moved goes out on that road again without asking the road it left
+  // The fallback road of the job's agent the job moved onto, where it did, in this send or an earlier one: it stays
+  // there to its end, so a send of a job that moved goes out on that road again without asking the road it left
   // (docs/role-agents.md, 「An agent's roads」) — unless no seat the job may take runs it any longer, when the
-  // turn goes out as its role (docs/repositories.md, 「A model no seat runs」).
+  // send goes out as its role (docs/repositories.md, 「A model no seat runs」).
   let moved_road = match job.branch {
     Some(_) => None,
     None => standing_road(ground, job.id).await,
@@ -2990,7 +2990,7 @@ pub async fn carry_job<C: Carrier>(
       .await? =>
     {
       println!(
-        "job {}: no seat of the {role} role it may take runs the road {} {} it moved onto, so its turn goes out \
+        "job {}: no seat of the {role} role it may take runs the road {} {} it moved onto, so its send goes out \
          as its role",
         job.id, road.provider, road.model
       );
@@ -3012,7 +3012,7 @@ pub async fn carry_job<C: Carrier>(
   let user = job_carrying(ground, job).await;
   let taker = job_taker(ground, job).await?;
   let mut on_fallback: Option<agency_server::order::Entry> = standing.or_else(|| own_road.clone());
-  // Why the job moved onto its fallback, kept for the road the next turn goes out on.
+  // Why the job moved onto its fallback, kept for the road the next send goes out on.
   let mut fell_back_why: Option<String> = None;
   let mut left: Vec<Closed> = vec![];
   let mut roads: Vec<(Road, Option<String>)> = vec![];
@@ -3020,13 +3020,13 @@ pub async fn carry_job<C: Carrier>(
   let mut spent: Option<Spent> = None;
   let mut prompt = job.prompt.to_owned();
   let mut last: Option<Ended> = None;
-  // The kind of failure the last turn left its road for, where it left one.
+  // The kind of failure the last send left its road for, where it left one.
   let mut last_stop: Option<road::BlockKind> = None;
-  // Whether the last turn ended on every Claude account of its walk refusing it.
+  // Whether the last send ended on every Claude account of its walk refusing it.
   let mut refused_everywhere = false;
-  // Whether the job waits for supply, told once for the wait (docs/supply.md, 「Running out mid-turn」).
+  // Whether the job waits for supply, told once for the wait (docs/supply.md, 「Running out mid-send」).
   let mut supply_waits = false;
-  // The provider and model of a model the person owns that refused the job's last turn, which marks no key of
+  // The provider and model of a model the person owns that refused the job's last send, which marks no key of
   // theirs, so the job's next choice on it passes their personal supply over (docs/supply.md, 「Owned supply」).
   let mut owned_refused: Option<(String, String)> = None;
 
@@ -3035,7 +3035,7 @@ pub async fn carry_job<C: Carrier>(
   loop {
     // A job whose stage was asked to move to another seat goes out on no road, nor does a branch called off.
     let off = match job.branch {
-      Some(_) => turn_off(ground, job.id, job.branch).await,
+      Some(_) => send_off(ground, job.id, job.branch).await,
       None => moved_away(ground, job.id).await,
     };
 
@@ -3049,12 +3049,12 @@ pub async fn carry_job<C: Carrier>(
     };
     let Some((taken, entry)) = resolution.going().map(|(road, entry)| (road.clone(), entry.clone())) else {
       // A provider that answered it cannot serve now — a 5xx, a refused connection — is waited for rather
-      // than ended as that turn's failure: the road's own availability does not read that answer, so the
+      // than ended as that send's failure: the road's own availability does not read that answer, so the
       // answer's block is what holds the job (docs/cache-fallback.md, 「Who receives that failure」).
       let answered_it_cannot_serve =
         matches!(last_stop, Some(road::BlockKind::Outage | road::BlockKind::RetryAfter { .. }));
 
-      // Where the road cannot answer for a clear reason — read before anything went out, or a turn the provider
+      // Where the road cannot answer for a clear reason — read before anything went out, or a send the provider
       // refused for the credential or a limit — the job moves onto its agent's next fallback road that answers, and
       // goes on there with the handoff of the session it leaves; a road refused for anything else is waited for
       // (docs/role-agents.md, 「An agent's fallback roads」).
@@ -3109,7 +3109,7 @@ pub async fn carry_job<C: Carrier>(
       }
 
       // Every road that can answer now was already tried in this job, or every account of the last refused
-      // it, which only a person settles: it ends as its last turn did.
+      // it, which only a person settles: it ends as its last send did.
       if !answered_it_cannot_serve
         && let Some((state, outcome, report, _)) = last.take()
         && (refused_everywhere
@@ -3132,12 +3132,12 @@ pub async fn carry_job<C: Carrier>(
       last_stop = None;
       continue;
     };
-    // The supply the turn goes out on inside its road: a person's job waits, holding no slot, where none is
+    // The supply the send goes out on inside its road: a person's job waits, holding no slot, where none is
     // left (docs/supply.md, 「Choosing a source as a run starts」).
     let passed = owned_refused
       .as_ref()
       .is_some_and(|(provider, model)| *provider == taken.provider && *model == taken.model);
-    let chosen = match supply_of_turn(ground, job, &taken, passed).await? {
+    let chosen = match supply_of_send(ground, job, &taken, passed).await? {
       agency_server::supply::Choice::Go(chosen) => chosen,
       // A road naming a credential whose source the person's order does not hold is a clear reason read before
       // anything went out: the job leaves that road and walks on to the next of its list (docs/supply.md, 「A road
@@ -3172,7 +3172,7 @@ pub async fn carry_job<C: Carrier>(
       .last()
       .and_then(|_| left.last().map(|left| left.reason.clone()))
       .or_else(|| fell_back_why.take());
-    // A turn that goes out again on the road the last one left, its provider having answered it cannot serve
+    // A send that goes out again on the road the last one left, its provider having answered it cannot serve
     // now, has not moved: the road is written once, and the job's report names no move.
     let moved = roads.last().is_none_or(|(last, _)| last != &taken);
 
@@ -3195,10 +3195,10 @@ pub async fn carry_job<C: Carrier>(
     let (end, ran_out) = Box::pin(metered_carry(ground, job, &taken, &chosen, carried)).await?;
     let end = end?;
 
-    // A reservation with nothing left stopped the turn: the job waits for supply and carries on in the same
-    // checkout once a source takes it (docs/supply.md, 「Running out mid-turn」).
+    // A reservation with nothing left stopped the send: the job waits for supply and carries on in the same
+    // checkout once a source takes it (docs/supply.md, 「Running out mid-send」).
     if let Some(closed) = ran_out {
-      spent = summed(spent, turn_spent(&end));
+      spent = summed(spent, send_spent(&end));
       noted_line(ground, job.id, &closed.sentence).await;
       prompt = crate::job_handoff::ahead(
         &crate::job_handoff::road_stopped(ground, job.id).await.text,
@@ -3218,7 +3218,7 @@ pub async fn carry_job<C: Carrier>(
       continue;
     }
 
-    // The walk inside the turn keeps each Claude account it moved the turn to on the job's row as it moves.
+    // The walk inside the send keeps each Claude account it moved the send to on the job's row as it moves.
     if job.branch.is_none()
       && let Some((kept, kept_values)) = roads_kept(ground, job.id).await
       && kept_values.len() > values.len()
@@ -3227,24 +3227,24 @@ pub async fn carry_job<C: Carrier>(
       values = kept_values;
     }
 
-    spent = summed(spent, turn_spent(&end));
+    spent = summed(spent, send_spent(&end));
     noted_cause(ground, job.id, &end).await;
 
     let (outcome, report) = ended_by(end.outcome, ended_on(&end), end.reason.clone());
 
-    // The road answered a real turn: only now is a road that had moved or closed back (docs/provider-order.md,
+    // The road answered a real send: only now is a road that had moved or closed back (docs/provider-order.md,
     // 「The facts told」).
     if end.outcome == agent_session::Outcome::Answered {
       road::answered(ground, &resolution, &taken).await;
     }
 
-    // A turn on the fallback road the job moved onto that ended on a question nobody is coming to answer is that
+    // A send on the fallback road the job moved onto that ended on a question nobody is coming to answer is that
     // road unable to carry the job, never the job's end: the road is passed over and the job asks its agent's list
     // again (docs/cache-fallback.md, 「Who receives that failure」).
     if end.outcome == agent_session::Outcome::Blocked
       && on_fallback.is_some()
       && on_fallback != own_road
-      && !turn_off(ground, job.id, job.branch).await
+      && !send_off(ground, job.id, job.branch).await
     {
       let line =
         policy::fill_marks(&policy::roads::ROADS.job.fallback_blocked, &[("road", &taken.words())]);
@@ -3273,17 +3273,17 @@ pub async fn carry_job<C: Carrier>(
       continue;
     }
 
-    // A job asked to stop goes out on no further road, whatever its turn came to.
+    // A job asked to stop goes out on no further road, whatever its send came to.
     let stopped = match road::stopped_answering(&end, JOB_WORK_KEY) {
-      Some(stopped) if !turn_off(ground, job.id, job.branch).await => stopped,
+      Some(stopped) if !send_off(ground, job.id, job.branch).await => stopped,
       _ => return Ok(Some(("ended".to_owned(), outcome, with_roads(report, &roads), spent))),
     };
 
-    // The road the turn ended on: the Claude account its walk last moved it to, where it moved.
+    // The road the send ended on: the Claude account its walk last moved it to, where it moved.
     let ended_on = roads.last().map_or_else(|| taken.clone(), |(road, _)| road.clone());
 
     // A person's own credential, or their organisation's, the provider refused passes over to the next source on the
-    // same road, in a new session, and blocks no road (docs/supply.md, 「Running out mid-turn」).
+    // same road, in a new session, and blocks no road (docs/supply.md, 「Running out mid-send」).
     if chosen.source.is_persons_own()
       && road::BlockKind::of_words(&stopped).is_some_and(|kind| kind.is_credential())
     {
@@ -3317,14 +3317,14 @@ pub async fn carry_job<C: Carrier>(
     road::leave(ground, &taken, &stopped).await;
 
     // A road that stopped answering cannot be asked for the session's handoff: the job's run log stands for
-    // it, noted on the item and opening the turn on the next road (docs/sessions.md, 「The handoff a job's
+    // it, noted on the item and opening the send on the next road (docs/sessions.md, 「The handoff a job's
     // session leaves」).
     let handoff = crate::job_handoff::road_stopped(ground, job.id).await;
 
     prompt = crate::job_handoff::ahead(&handoff.text, &continued(&ended_on, &stopped, job.prompt));
     job.keep_words(&ground.db, &prompt).await;
     last_stop = road::BlockKind::of_words(&stopped);
-    // Every account the turn walked is a road it left, each by its own account; a road that named none is left
+    // Every account the send walked is a road it left, each by its own account; a road that named none is left
     // whole.
     if walked.is_empty() {
       left.push(Closed::plain(&taken.provider, stopped));
@@ -3345,12 +3345,12 @@ pub async fn carry_job<C: Carrier>(
   }
 }
 
-/// The supply a job's turn takes on the road it goes out on (docs/supply.md, 「Choosing a source as a run
+/// The supply a job's send takes on the road it goes out on (docs/supply.md, 「Choosing a source as a run
 /// starts」): the source chosen, kept for its launch and its walk under its checkout and its job and written on its
 /// row; or, where none is left, why.
-/// The supply a job's turn goes out on; where `owned_passed`, a model the person owns refused the job on this
+/// The supply a job's send goes out on; where `owned_passed`, a model the person owns refused the job on this
 /// road, and its personal supply is passed over to the rest of its order.
-async fn supply_of_turn(
+async fn supply_of_send(
   ground: &Ground,
   job: &Carried<'_>,
   taken: &Road,
@@ -3450,7 +3450,7 @@ async fn wait_for_supply(
 
   tokio::time::sleep(std::time::Duration::from_secs(policy::supply::SUPPLY.wait_seconds.max(1))).await;
 
-  if turn_off(ground, job.id, job.branch).await {
+  if send_off(ground, job.id, job.branch).await {
     hold_job(ground, job.id, None, false).await;
 
     return Ok(false);
@@ -3459,18 +3459,18 @@ async fn wait_for_supply(
   Ok(true)
 }
 
-/// A job's turn carried with the meter on its reservation, where it went out on one: the turn's end, and where
-/// the meter found no source left, why, the turn cancelled as its program is asked to stop. The reservation is
-/// settled as the turn ends.
+/// A job's send carried with the meter on its reservation, where it went out on one: the send's end, and where
+/// the meter found no source left, why, the send cancelled as its program is asked to stop. The reservation is
+/// settled as the send ends.
 async fn metered_carry<F>(
   ground: &Ground,
   job: &Carried<'_>,
   taken: &Road,
   chosen: &agency_server::supply::Chosen,
   carry: F,
-) -> Result<(Result<TurnEnd, String>, Option<agency_server::supply::Closed>), String>
+) -> Result<(Result<SendEnd, String>, Option<agency_server::supply::Closed>), String>
 where
-  F: std::future::Future<Output = Result<TurnEnd, String>>,
+  F: std::future::Future<Output = Result<SendEnd, String>>,
 {
   use agency_server::supply::meter;
   use agency_server::supply::meter::Reading;
@@ -3520,7 +3520,7 @@ where
   Ok((end, ran_out))
 }
 
-/// A person's own credential refused under a job's turn: a gateway road's key waits for its person, told once
+/// A person's own credential refused under a job's send: a gateway road's key waits for its person, told once
 /// to their own supervisor room; a Claude login's walk already marked it, and a model they own marks no key,
 /// since none was used (docs/supply.md, 「Owned supply」).
 async fn personal_refused(
@@ -3559,7 +3559,7 @@ async fn fallback_for_job(
 ) -> Result<Option<(agency_server::order::Entry, String)>, String> {
   let roads = roads_of_job(ground, job, role).await?;
   // Past the road the job stands on, its login with it, where it stands on one of these roads; from the first
-  // road where it stands on none, since the road its first turn was refused on is the one its item
+  // road where it stands on none, since the road its first send was refused on is the one its item
   // names, which need not be the agent's own (docs/role-agents.md, 「An agent's roads」).
   let from = standing
     .and_then(|standing| {
@@ -3576,11 +3576,11 @@ async fn fallback_for_job(
     .filter(|line| !line.is_empty())
     .collect::<Vec<_>>()
     .join(" ");
-  // Whose logins the job walks is asked once for every fallback the turn tries.
+  // Whose logins the job walks is asked once for every fallback the send tries.
   let carrying = job_carrying(ground, job).await;
 
   for fallback in roads.into_iter().skip(from) {
-    // A road the job's turn just left, refused for its credential or a limit on its way, is not asked again.
+    // A road the job's send just left, refused for its credential or a limit on its way, is not asked again.
     if left.iter().any(|closed| {
       closed.provider == fallback.provider
         && (closed.account.is_none() || closed.account == fallback.account)
@@ -3683,12 +3683,12 @@ async fn fallback_written(ground: &Ground, job: i64, fallback: &agency_server::o
 /// (docs/supply.md, 「Organisation supply」).
 async fn job_carrying(
   ground: &Ground,
-  turn: &Carried<'_>,
+  send: &Carried<'_>,
 ) -> agency_server::control::claude_accounts::Carrying {
   use agency_server::control::claude_accounts::Carrying;
 
-  let (job, holder) = (turn.id, turn.holder);
-  let seat = match turn.agent(ground).await {
+  let (job, holder) = (send.id, send.holder);
+  let seat = match send.agent(ground).await {
     Some(name) => agency_server::role_agents::carrying_of(&ground.db, &name).await,
     None => Carrying::Nobody,
   };
@@ -3699,7 +3699,7 @@ async fn job_carrying(
 
   match carrying_or_holder(ground, seat, holder).await {
     Carrying::Own(account) => {
-      let agent = turn.agent(ground).await.unwrap_or_default();
+      let agent = send.agent(ground).await.unwrap_or_default();
 
       agency_server::supply::judged_logins(ground, account, &agent, agency_server::supply::Kind::Job, job)
         .await
@@ -3778,7 +3778,7 @@ async fn fallback_left(ground: &Ground, job: i64, asked_on: Option<&Pin>) {
   .await;
 }
 
-/// The road of its agent the job moved onto in an earlier turn, its account with it, as its row keeps it; none
+/// The road of its agent the job moved onto in an earlier send, its account with it, as its row keeps it; none
 /// where the job stands on the road it was asked on (docs/role-agents.md, 「An agent's roads」).
 async fn standing_road(ground: &Ground, job: i64) -> Option<agency_server::order::Entry> {
   let row = one(&ground.db, r#"SELECT "standing_road" FROM "jobs" WHERE "id" = $1"#, vec![job.into()])
@@ -3839,8 +3839,8 @@ pub(crate) async fn orderer_has_road(ground: &Ground, orderer: Option<&str>) -> 
   )
 }
 
-/// The model a job's turn goes out on as its row keeps it — its item's, or the one a stage of it was let in on —
-/// where a seat the job may take runs it; none where it names none, or where no such seat does, the turn then
+/// The model a job's send goes out on as its row keeps it — its item's, or the one a stage of it was let in on —
+/// where a seat the job may take runs it; none where it names none, or where no such seat does, the send then
 /// going out as its role on the roads of the role's seats (docs/repositories.md, 「A model no seat runs」).
 async fn taken_model(ground: &Ground, id: i64, role: &str) -> Result<Option<Pin>, String> {
   let Some(pin) = item_model_of_job(ground, id).await? else {
@@ -3853,7 +3853,7 @@ async fn taken_model(ground: &Ground, id: i64, role: &str) -> Result<Option<Pin>
   }
 
   println!(
-    "job {id}: no seat of the {role} role it may take runs {} {}, so its turn goes out as its role",
+    "job {id}: no seat of the {role} role it may take runs {} {}, so its send goes out as its role",
     pin.provider, pin.model
   );
 
@@ -3993,7 +3993,7 @@ pub async fn item_model_of_job(ground: &Ground, id: i64) -> Result<Option<Pin>, 
 }
 
 /// What every stage of a job's plan names for its seat, and the place and account its launch was for: kept on the
-/// job as its launch read the item, so a stage's turn resolves the same seat after a restart
+/// job as its launch read the item, so a stage's send resolves the same seat after a restart
 /// (docs/repositories.md, 「An agent an item names」).
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct StageSeats {
@@ -4057,7 +4057,7 @@ impl StageSeats {
   }
 
   /// What the stage at `stage`, counted from 1, of a plan of `count` stages names for its seat: the seat of the node
-  /// whose seat its turns run on, so every part's implementation runs as the implementation's seat, a review as the
+  /// whose seat its sends run on, so every part's implementation runs as the implementation's seat, a review as the
   /// seat of the node it examines and the verification as the verification's (docs/job-review.md, 「Parts」).
   fn at<'a>(
     &'a self,
@@ -4082,11 +4082,11 @@ impl StageSeats {
   }
 }
 
-/// The seat the stage under way names, settled before its turn goes out: an agent it names is written on the row
+/// The seat the stage under way names, settled before its send goes out: an agent it names is written on the row
 /// where the row does not already run on it, and a model it names settles the road (docs/repositories.md,
 /// 「An agent an item names」). A stage naming no agent does not ask the line for one by its role or model alone:
 /// it waits for the supervisor to give it a seat (`granted`), and once an agent stands named on its seat the stage
-/// is settled again from the start. The seat of the stage before is given back as the turn asks for this one. A
+/// is settled again from the start. The seat of the stage before is given back as the send asks for this one. A
 /// stage the row keeps no seats for, or one whose role or road the row already holds, changes nothing. False where
 /// the job should not go on; the reason it cannot is its error.
 async fn stage_seat(ground: &Ground, id: i64) -> Result<bool, String> {
@@ -4228,7 +4228,7 @@ async fn settle_stage_seat(ground: &Ground, id: i64) -> Result<Settled, String> 
   };
   let nodes = row.try_get("", "review_nodes").map_err(|why| why.to_string())?;
   let pipeline = crate::job_review::pipeline_kept(nodes).map_err(|why| format!("job {id}: {why}"))?;
-  // A stage that runs no turn of its own, a tool node, has no seat to settle; a review or an instruction node that
+  // A stage that runs no send of its own, a tool node, has no seat to settle; a review or an instruction node that
   // names no agent runs on the seat of the node before it.
   let Some(seat_node) = pipeline_graph::seat_node_at(&pipeline, stage, count) else {
     return Ok(Settled::Done(true));
@@ -4254,7 +4254,7 @@ async fn settle_stage_seat(ground: &Ground, id: i64) -> Result<Settled, String> 
   let current_role: String = row.try_get("", "role").map_err(|why| why.to_string())?;
   let role = seat.role.as_deref().unwrap_or(&current_role);
   // A model the stage names whose seats of its role are all off is let go before anything is judged: the line would
-  // never let a turn waiting for it in, so the stage runs as its role, as a stage naming neither does
+  // never let a send waiting for it in, so the stage runs as its role, as a stage naming neither does
   // (docs/repositories.md, 「A model no seat runs」).
   let model = match seat.model.as_deref() {
     Some(model)
@@ -4309,7 +4309,7 @@ async fn settle_stage_seat(ground: &Ground, id: i64) -> Result<Settled, String> 
       };
     }
 
-    // A stage naming no agent keeps no agent on the row between turns: the seat it held is taken up again by the
+    // A stage naming no agent keeps no agent on the row between sends: the seat it held is taken up again by the
     // line, never pinned on the row, and one given back while the job waited is the line's to give again.
     if seat.agent.is_none() && current_agent.is_some() {
       run(&ground.db, r#"UPDATE "jobs" SET "item_agent" = NULL WHERE "id" = $1"#, vec![id.into()])
@@ -4711,7 +4711,7 @@ fn no_one_standing(role: &str, node: Option<&str>, stage: i64, key: &str) -> Str
   }
 }
 
-/// The seat the stage under way runs on, kept on the job under its own number as its turn goes out, so a read of
+/// The seat the stage under way runs on, kept on the job under its own number as its send goes out, so a read of
 /// the job answers each stage with the seat it ran on rather than with the last seat the job took
 /// (docs/job-review.md, 「Stages」). The row already holds that seat: `stage_seat` wrote it, or the launch wrote
 /// the first stage's. A job standing at no stage — its final report — keeps nothing new.
@@ -5064,8 +5064,8 @@ pub(crate) async fn noted_with(
 // (docs/role-slots.md, 「The line」).
 const SLOT_ASK_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
-// A job's turns, each a run of its role at its checkout (docs/agents.md, 「A run」): on the work parts of its
-// road, holding a slot of its role while it goes, in a session of the role's started for the turn and ended
+// A job's sends, each a run of its role at its checkout (docs/agents.md, 「A run」): on the work parts of its
+// road, holding a slot of its role while it goes, in a session of the role's started for the send and ended
 // with it, with a run of the ledger opened for it and closed as it ends.
 struct OnSession<'a, S: Sessions> {
   ground: &'a Ground,
@@ -5081,21 +5081,21 @@ struct OnSession<'a, S: Sessions> {
   name: &'a str,
   title: &'a str,
   roads: usize,
-  // When this turn of the job began, which keeps each turn's slot requests apart from those of the job's
-  // earlier turns, a review asking for several (docs/job-review.md, 「The turns the review asks for」).
+  // When this send of the job began, which keeps each send's slot requests apart from those of the job's
+  // earlier sends, a review asking for several (docs/job-review.md, 「The sends the review asks for」).
   began: i64,
-  // The session a turn of the job's review continues, where the job's last turn left one.
+  // The session a send of the job's review continues, where the job's last send left one.
   resume: Option<agency_server::job_listener::Resumed>,
-  // The prompt a turn of its review goes out with where that session cannot be continued on the road taken.
+  // The prompt a send of its review goes out with where that session cannot be continued on the road taken.
   carried: Option<String>,
-  // The accounts the next turn walks, as its resolution answered them.
+  // The accounts the next send walks, as its resolution answered them.
   walked: Vec<String>,
-  // The branch of the job's fork the turn works, none for a turn of the job's own line.
+  // The branch of the job's fork the send works, none for a send of the job's own line.
   branch: Option<&'a Branch>,
 }
 
 impl<S: Sessions + Send + Sync> OnSession<'_, S> {
-  // The seat one turn of the job goes out on, on its road and keyed by its checkout so one checkout carries one
+  // The seat one send of the job goes out on, on its road and keyed by its checkout so one checkout carries one
   // run at a time.
   async fn slot(&self, id: i64, taken: &Road, parts: &WorkParts) -> Result<Option<Request>, String> {
     let fixed = agency_server::order::Entry {
@@ -5146,16 +5146,16 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
   }
 }
 
-/// The seat a turn of a job goes out on (docs/role-slots.md, 「The line」). The seat the job already holds is
-/// taken as it stands, asking nothing, so a later turn of the job — a stage handed over, a question or a rework
+/// The seat a send of a job goes out on (docs/role-slots.md, 「The line」). The seat the job already holds is
+/// taken as it stands, asking nothing, so a later send of the job — a stage handed over, a question or a rework
 /// of its review — runs before any other job waiting for its agent. A stage naming no agent keeps no seat on the
 /// job: it asks for a free seat of its role, and the seat the line lets it in on is written on the job. A job
-/// that holds none, at its first turn or after its review paused it, asks for a slot of its role and asks again
+/// that holds none, at its first send or after its review paused it, asks for a slot of its role and asks again
 /// until the line lets it in, however long that takes. None where the job was stopped while it waited, its ask
 /// then cancelled.
 ///
-/// The lease is bound to no run: the job's turns each start and end a session of their own and its review waits
-/// with none, so a lease bound to a turn's run would be given back as that turn ended. Only the job's end, or
+/// The lease is bound to no run: the job's sends each start and end a session of their own and its review waits
+/// with none, so a lease bound to a send's run would be given back as that send ended. Only the job's end, or
 /// its review's pause, gives it back.
 pub async fn job_seat(
   ground: &Ground,
@@ -5177,7 +5177,7 @@ pub async fn job_seat(
 
     if continues {
       // A stage naming no agent asks as a role, and the seat the line gives it is written on the job so its
-      // next turn, and everything that reads the job, names the agent it runs on.
+      // next send, and everything that reads the job, names the agent it runs on.
       if asked.wanted.agent.is_none() {
         record_admitted_seat(ground, id, &kept).await;
       }
@@ -5186,7 +5186,7 @@ pub async fn job_seat(
     }
 
     // The job's next stage runs as another role or agent: the seat of the stage that passed is given back, and
-    // the turn asks for the stage's own (docs/repositories.md, 「An agent an item names」).
+    // the send asks for the stage's own (docs/repositories.md, 「An agent an item names」).
     println!("job {id}: its seat on {held:?} gives way to the stage's role or agent");
     seats
       .give_back(&kept.token, "released: its next stage runs as another role or agent")
@@ -5201,7 +5201,7 @@ pub async fn job_seat(
   waited_in_line(ground, id, asked, held, None).await
 }
 
-// The seat a turn of a branch goes out on: the one the branch holds where it runs as the same role on the same
+// The seat a send of a branch goes out on: the one the branch holds where it runs as the same role on the same
 // road, else one asked for it and kept on its node (docs/job-review.md, 「Stages」).
 async fn branch_seat(
   ground: &Ground,
@@ -5288,7 +5288,7 @@ async fn waited_in_line(
     if !told {
       told = true;
 
-      // The seat it waits behind is the agent its item named, or the role its turn asks a seat of where none was
+      // The seat it waits behind is the agent its item named, or the role its send asks a seat of where none was
       // named; the same choice its sentence words, told as the fact it is (docs/api.md, 「item states」).
       let behind = asked.wanted.agent.unwrap_or(asked.wanted.role);
 
@@ -5306,7 +5306,7 @@ async fn waited_in_line(
       noted_line(ground, id, &format!("Waiting for {seat}")).await;
     }
 
-    if turn_off(ground, id, branch).await {
+    if send_off(ground, id, branch).await {
       seats.give_back(&held.token, "cancelled: the job was called off").await?;
 
       return Ok(None);
@@ -5317,14 +5317,14 @@ async fn waited_in_line(
   }
 }
 
-// Whether the road a turn asks for is the road the seat the job holds goes out on: a stage naming a model keeps
+// Whether the road a send asks for is the road the seat the job holds goes out on: a stage naming a model keeps
 // the seat only on that model, and one naming none keeps it on whatever road it holds.
 fn road_kept(kept: &Request, asked: Option<&Entry>) -> bool {
   asked.is_none_or(|asked| kept.provider == asked.provider && kept.model == asked.model)
 }
 
-// The seat a job's turn was let in on written on its row, with the provider and model it goes out on, so its next
-// turn and every read of the job name the agent the line gave it (docs/role-agents.md, 「Which agent a run takes」).
+// The seat a job's send was let in on written on its row, with the provider and model it goes out on, so its next
+// send and every read of the job name the agent the line gave it (docs/role-agents.md, 「Which agent a run takes」).
 async fn record_admitted_seat(ground: &Ground, id: i64, let_in: &Request) {
   let Some(seat) = let_in.seat.as_deref() else { return };
   let provider = (!let_in.provider.is_empty()).then(|| let_in.provider.clone());
@@ -5432,13 +5432,13 @@ async fn never_let_in(ground: &Ground, held: &Request, wanted: &str) -> Option<S
   None
 }
 
-/// The seat a job holds now, kept from an earlier turn: its newest slot request still let in.
+/// The seat a job holds now, kept from an earlier send: its newest slot request still let in.
 async fn kept_seat(ground: &Ground, id: i64) -> Result<Option<Request>, String> {
   seats::of(ground).newest(&format!("{}{id}", dispatch::JOB_OWNER), "active").await
 }
 
 // The job's request still waiting in the line, left by a launch of the process before this one (docs/api.md,
-// 「assignments and jobs」): taken up again where it asks for the road and the agent this turn asks for, so the
+// 「assignments and jobs」): taken up again where it asks for the road and the agent this send asks for, so the
 // job keeps its place, and cancelled otherwise, so the job asks again.
 async fn waiting_seat(
   ground: &Ground,
@@ -5492,7 +5492,7 @@ impl<S: Sessions + Send + Sync> Carrier for OnSession<'_, S> {
     self.walked = accounts;
   }
 
-  async fn carry(&mut self, taken: &Road, entry: &Entry, prompt: &str) -> Result<TurnEnd, String> {
+  async fn carry(&mut self, taken: &Road, entry: &Entry, prompt: &str) -> Result<SendEnd, String> {
     let ground = self.ground;
     let member = self.member;
     let id = member["id"].as_i64().unwrap_or_default();
@@ -5514,13 +5514,13 @@ impl<S: Sessions + Send + Sync> Carrier for OnSession<'_, S> {
 
     self.roads += 1;
 
-    // The seat stays the job's past this turn: its end, or its review's pause, gives it back.
+    // The seat stays the job's past this send: its end, or its review's pause, gives it back.
     let Some(_seat) = self.slot(id, taken, &parts).await? else {
       return Err(format!("job {id} was stopped while it waited for a slot of the {} role", self.role));
     };
-    // A turn of the review continues the job's own session on the road and the effort that session stands on;
-    // on another, or where the turn's line puts it back for a prefix moved under the session, the session is
-    // asked for its handoff first, noted on the item, and the turn opens a new one carrying the job's prompt and
+    // A send of the review continues the job's own session on the road and the effort that session stands on;
+    // on another, or where the send's line puts it back for a prefix moved under the session, the session is
+    // asked for its handoff first, noted on the item, and the send opens a new one carrying the job's prompt and
     // its review so far, opened on that handoff (docs/sessions.md, 「The handoff a job's session leaves」).
     // A session belongs to the login it was opened under, so one the turn would carry under another login's home
     // is left for a fresh session on the handoff too (agency's docs/cache-fallback.md, 「A job keeps its login」).
@@ -5546,7 +5546,7 @@ impl<S: Sessions + Send + Sync> Carrier for OnSession<'_, S> {
       _ => None,
     };
     let prompt = fresh.as_deref().unwrap_or(prompt);
-    // Where the session's record is gone the turn opens a new one on what it carries, its run log standing for
+    // Where the session's record is gone the send opens a new one on what it carries, its run log standing for
     // the handoff the session can no longer write.
     let gone = match (&resume, &self.carried) {
       (Some(_), Some(_)) => {
@@ -5569,7 +5569,7 @@ impl<S: Sessions + Send + Sync> Carrier for OnSession<'_, S> {
     };
     let carried = self.on_session(id, taken, &parts, prompt, continued).await;
 
-    // The turn's line put it back before anything went in: the prefix the session was opened under moved.
+    // The send's line put it back before anything went in: the prefix the session was opened under moved.
     if let (Ok(end), Some(left)) = (&carried, &self.resume)
       && end.outcome == agent_session::Outcome::Reprepared
     {
@@ -5581,7 +5581,7 @@ impl<S: Sessions + Send + Sync> Carrier for OnSession<'_, S> {
         crate::job_review::session_left(&ground.db, id, taken, end).await;
       }
 
-      // A turn that answered on another session than the one it was to continue opened on the run log.
+      // A send that answered on another session than the one it was to continue opened on the run log.
       if let (Some(named), Some(handoff)) = (&resume, &gone)
         && end.reply.as_ref().and_then(|reply| reply.session_id.as_deref()) != Some(named.as_str())
       {
@@ -5650,8 +5650,8 @@ pub async fn resumes_on_its_login(
 }
 
 impl<S: Sessions + Send + Sync> OnSession<'_, S> {
-  // The turn on a fresh session where the job's own cannot be continued: the session it leaves asked for its
-  // handoff and the handoff noted on the item before anything else, then the turn opened on it ahead of what it
+  // The send on a fresh session where the job's own cannot be continued: the session it leaves asked for its
+  // handoff and the handoff noted on the item before anything else, then the send opened on it ahead of what it
   // carries.
   async fn opened_on_handoff(
     &self,
@@ -5660,7 +5660,7 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
     parts: &WorkParts,
     prompt: &str,
     left: &agency_server::job_listener::Resumed,
-  ) -> Result<TurnEnd, String> {
+  ) -> Result<SendEnd, String> {
     let ground = self.ground;
     let handoff = asked_handoff(ground, self.sessions.as_ref(), self.member, left).await;
 
@@ -5696,7 +5696,7 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
   }
 }
 
-// The job's session a turn continues, where it names one: the harness session, the words the turn goes out with
+// The job's session a send continues, where it names one: the harness session, the words the send goes out with
 // instead where its record is gone, and the key of the command it was opened under.
 #[derive(Default)]
 struct Continued {
@@ -5706,8 +5706,8 @@ struct Continued {
 }
 
 impl<S: Sessions + Send + Sync> OnSession<'_, S> {
-  // One turn of the job in a session of its role started for it at the checkout on the road, the session
-  // ended with the turn.
+  // One send of the job in a session of its role started for it at the checkout on the road, the session
+  // ended with the send.
   async fn on_session(
     &self,
     id: i64,
@@ -5715,7 +5715,7 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
     parts: &WorkParts,
     prompt: &str,
     continued: Continued,
-  ) -> Result<TurnEnd, String> {
+  ) -> Result<SendEnd, String> {
     let ground = self.ground;
     let member = self.member;
     let session = self
@@ -5728,7 +5728,7 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
           effort: parts.mapping.effort.clone(),
           cwd: parts.cwd.clone(),
           role: Some(self.role.to_owned()),
-          // A job's first turn names no session of its own and opens a new one, never the one its agent kept
+          // A job's first send names no session of its own and opens a new one, never the one its agent kept
           // from another job (docs/sessions.md, 「A role's session」).
           fresh: continued.session.is_none(),
           resume: continued.session,
@@ -5740,7 +5740,7 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
       })
       .await
       .map_err(|fault| fault.message)?;
-    // The stage of the plan this turn works, kept on the run it opens with, so every figure the turn leaves
+    // The stage of the plan this send works, kept on the run it opens with, so every figure the send leaves
     // is counted to a stage of the item (docs/run-records.md, 「The run ledger」).
     let stage = match self.branch {
       Some(branch) => Some(branch.stage),
@@ -5769,12 +5769,12 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
     .await
     .map_err(|why| why.detail)?;
 
-    // The supply source the turn went out on is kept on its run (docs/run-records.md, 「The run ledger」).
+    // The supply source the send went out on is kept on its run (docs/run-records.md, 「The run ledger」).
     if let Some(chosen) = agency_server::supply::chosen_for(&ground.roots.data, self.worker) {
       let _ = run_ledger::mark_supply(&ground.db, ledger, chosen.source.word()).await;
     }
 
-    // Whether this turn is the job's first to go out, which its orderer is told of (docs/agent-control.md, 「A
+    // Whether this send is the job's first to go out, which its orderer is told of (docs/agent-control.md, 「A
     // job's start is told to its orderer」).
     let first = one(&ground.db, r#"SELECT "state" FROM "jobs" WHERE "id" = $1"#, vec![id.into()])
       .await
@@ -5784,7 +5784,7 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
       .is_some_and(|state| state == "starting");
     let marked = match self.branch {
       Some(branch) => {
-        crate::job_branches::turn_began(&ground.db, id, &branch.node, &session.id.0, self.name, ledger)
+        crate::job_branches::send_began(&ground.db, id, &branch.node, &session.id.0, self.name, ledger)
           .await
       }
       None => run(
@@ -5805,7 +5805,7 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
       .map_err(|why| why.detail),
     };
 
-    // A run opened for a turn that never goes out is closed with it.
+    // A run opened for a send that never goes out is closed with it.
     if let Err(why) = marked {
       closed(ground, ledger, "failed", None, None).await;
       self.ended(&session.id).await;
@@ -5822,8 +5822,8 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
       publish(ground, "job.changed", member);
     }
 
-    // The words kept for the job while no turn of it took them go out behind this turn's own prompt
-    // (docs/agent-control.md, 「Words for a running job」). A branch takes none: they wait for a turn of the job's
+    // The words kept for the job while no send of it took them go out behind this send's own prompt
+    // (docs/agent-control.md, 「Words for a running job」). A branch takes none: they wait for a send of the job's
     // own line.
     let kept = match self.branch {
       Some(_) => crate::job_words::Carried::default(),
@@ -5831,16 +5831,16 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
     };
     let sent = self
       .sessions
-      .send_turn(Turn {
+      .send(SessionSend {
         session: session.id.clone(),
         prompt: kept.behind(prompt),
-        context: TurnContext {
+        context: SendContext {
           job: Some(JobMark {
             job: id,
             item: member["itemId"].as_i64(),
           }),
           work: Some(parts.clone()),
-          ..TurnContext::default()
+          ..SendContext::default()
         },
       })
       .await;
@@ -5856,10 +5856,10 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
       return Err(LET_GO.to_owned());
     }
 
-    // The turn came back from its session, answered or not: its words are no longer the job's to go out with,
+    // The send came back from its session, answered or not: its words are no longer the job's to go out with,
     // unless its stage was asked to move: the stage's new seat opens its session on them.
     if self.branch.is_none() && !moved_away(ground, id).await {
-      keep_turn_words(&ground.db, id, None).await;
+      keep_owed_words(&ground.db, id, None).await;
     }
 
     self.ended(&session.id).await;
@@ -5873,7 +5873,7 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
       }
     };
 
-    // A turn whose road stopped answering goes out again on the next, which carries the kept words again.
+    // A send whose road stopped answering goes out again on the next, which carries the kept words again.
     if road::stopped_answering(&end, JOB_WORK_KEY).is_some() {
       kept.left(&ground.db).await;
     } else {
@@ -5889,14 +5889,14 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
       ledger,
       &outcome,
       end.reply.as_ref().and_then(|reply| reply.context_tokens),
-      turn_spent(&end),
+      send_spent(&end),
     )
     .await;
 
     Ok(end)
   }
 
-  // A turn's session ended with it, its place closed (docs/agents.md, 「A run in a pane of its own」).
+  // A send's session ended with it, its place closed (docs/agents.md, 「A run in a pane of its own」).
   async fn ended(&self, session: &SessionId) {
     if let Err(fault) = self.sessions.end(session).await {
       eprintln!("{}: the job's session was not ended: {}", session.0, fault.message);
@@ -5904,7 +5904,7 @@ impl<S: Sessions + Send + Sync> OnSession<'_, S> {
   }
 }
 
-/// The handoff of the session a job's last turn answered on, `left`, asked one more turn on its own road and
+/// The handoff of the session a job's last send answered on, `left`, asked one more send on its own road and
 /// under the job's run (docs/sessions.md, 「The handoff a job's session leaves」): what that session answered,
 /// else the last lines the job's run logged.
 pub(crate) async fn asked_handoff<S: Sessions>(
@@ -5926,7 +5926,7 @@ pub(crate) async fn asked_handoff<S: Sessions>(
     provider: left.provider.clone(),
     account: left.account.clone(),
     model: left.model.clone(),
-    // The session is asked at the effort it answered on, where its last turn named one.
+    // The session is asked at the effort it answered on, where its last send named one.
     effort: left.effort.clone(),
     thinking: None,
     thinking_budget: None,
@@ -5967,16 +5967,16 @@ pub(crate) async fn asked_handoff<S: Sessions>(
     }
   };
   let sent = sessions
-    .send_turn(Turn {
+    .send(SessionSend {
       session: session.id.clone(),
       prompt: JOB_HANDOFF.instruction.clone(),
-      context: TurnContext {
+      context: SendContext {
         job: Some(JobMark {
           job: id,
           item: member["itemId"].as_i64(),
         }),
         work: Some(parts),
-        ..TurnContext::default()
+        ..SendContext::default()
       },
     })
     .await;
@@ -6005,7 +6005,7 @@ pub(crate) async fn asked_handoff<S: Sessions>(
 }
 
 /// The handoff of a session handed over as its job ends, asked before the session is closed and noted on the
-/// job's item, where a job's turn last answered on it (docs/sessions.md, 「The handoff a job's session leaves」).
+/// job's item, where a job's send last answered on it (docs/sessions.md, 「The handoff a job's session leaves」).
 pub async fn handed_over<S: Sessions>(ground: &Ground, sessions: &S, session: &str) {
   // A deployment that names no job service has nowhere to note it, so nothing is asked.
   if agency_server::queue::orderer::JobService::of(ground.vars()).is_none() {
@@ -6041,31 +6041,31 @@ pub async fn handed_over<S: Sessions>(ground: &Ground, sessions: &S, session: &s
   crate::job_handoff::noted(ground, id, item, &handoff).await;
 }
 
-/// One turn of a job carried on the sessions given, to the end it comes to: its first, launched with its kept
-/// words or its composed prompt, or one its review asks for (docs/job-review.md, 「The turns the review asks
+/// One send of a job carried on the sessions given, to the end it comes to: its first, launched with its kept
+/// words or its composed prompt, or one its review asks for (docs/job-review.md, 「The sends the review asks
 /// for」).
 pub async fn launched<S: Sessions + Send + Sync>(
   ground: &Ground,
   sessions: Option<Arc<S>>,
   id: i64,
-  turn: Option<crate::job_review::Turn>,
+  send: Option<crate::job_review::ReviewSend>,
 ) -> Result<Option<Ended>, String> {
-  // A tool node runs no turn: its tool is called, with no seat or session settled, and what the tool wrote is the
+  // A tool node runs no send: its tool is called, with no seat or session settled, and what the tool wrote is the
   // stage's report. A stage sent out again after a restart calls its tool again.
   if let Some(node) = tool_node(ground, id).await? {
     return called_tool(ground, id, None, &node).await;
   }
 
-  // A turn of the review runs on the seat of the stage it works; the stage's agent and road are settled before
-  // the turn is carried (docs/repositories.md, 「An agent an item names」).
-  if turn.is_some() {
+  // A send of the review runs on the seat of the stage it works; the stage's agent and road are settled before
+  // the send is carried (docs/repositories.md, 「An agent an item names」).
+  if send.is_some() {
     if !stage_seat(ground, id).await? {
       return Ok(None);
     }
 
-    // What the stage settled on is kept under its own number before its turn goes out, so the read the turn's
+    // What the stage settled on is kept under its own number before its send goes out, so the read the send's
     // words are made from answers this stage with this seat. A record that cannot be read or written ends the
-    // stage's turn as an error naming the job.
+    // stage's send as an error naming the job.
     stage_taken_of(ground, id).await?;
   }
 
@@ -6086,7 +6086,7 @@ pub async fn launched<S: Sessions + Send + Sync>(
   let Some(sessions) = sessions else {
     return Err("agency stands no places to carry sessions on".to_owned());
   };
-  // Every checkout the job is to be lent is lent before its turn goes out, the job waiting while one is busy
+  // Every checkout the job is to be lent is lent before its send goes out, the job waiting while one is busy
   // (docs/worker-slots.md, 「A checkout lent to a job」); a job stopped meanwhile goes no further.
   let Some(lent) = crate::control::loans::lend_job(ground, id).await? else {
     return Ok(None);
@@ -6104,12 +6104,12 @@ pub async fn launched<S: Sessions + Send + Sync>(
 
   // The gate's reading goes with a job's first prompt whenever the supervisor the job works for has both switches
   // on, whatever the instruction says; a job working for nobody stands as it was. The first prompt closes
-  // with what the review opens with; a turn the review asks for goes out with its own words instead.
-  let whole = turn.as_ref().is_none_or(|turn| turn.fresh);
-  let (prompt, resume, carried) = match turn {
-    // A first turn launched again after agency's restart goes out with the words it kept, its reference and its
+  // with what the review opens with; a send the review asks for goes out with its own words instead.
+  let whole = send.as_ref().is_none_or(|send| send.fresh);
+  let (prompt, resume, carried) = match send {
+    // A first send launched again after agency's restart goes out with the words it kept, its reference and its
     // review's opening already in them.
-    None => match kept_turn_words(&ground.db, id).await {
+    None => match kept_owed_words(&ground.db, id).await {
       Some(words) => (words, None, None),
       None => {
         let prompt = under_title(&prompt, &lent_section);
@@ -6131,18 +6131,18 @@ pub async fn launched<S: Sessions + Send + Sync>(
         (format!("{prompt}\n\n{opening}"), None, None)
       }
     },
-    Some(turn) => {
-      // A turn that took loans again after its review paused says where each now stands, ahead of its words.
+    Some(send) => {
+      // A send that took loans again after its review paused says where each now stands, ahead of its words.
       let words = match lent.iter().any(|lent| lent.fresh) {
-        true => format!("{lent_section}\n{}", turn.words),
-        false => turn.words,
+        true => format!("{lent_section}\n{}", send.words),
+        false => send.words,
       };
 
       // A stage handed over opens a fresh session on its words alone: they already carry the job's prompt, the
       // stage's content and its step, so neither the session of the stage before nor the review's record is
-      // added (docs/job-review.md, 「The turns the review asks for」). Every other turn continues its stage's
+      // added (docs/job-review.md, 「The sends the review asks for」). Every other send continues its stage's
       // session, and opens on the record where that session cannot be resumed.
-      if turn.fresh {
+      if send.fresh {
         // The first stage's words open the job's own prompt, which carries its checkout's bundle from the launch.
         let carried = (member["review"]["stage"].as_i64() != Some(1)).then(|| words.clone());
 
@@ -6150,12 +6150,12 @@ pub async fn launched<S: Sessions + Send + Sync>(
       } else {
         let carried = crate::job_review::carried(ground, &member, &prompt, &words).await;
 
-        (words, turn.resume, Some(carried))
+        (words, send.resume, Some(carried))
       }
     }
   };
-  if let Err(why) = agency_server::queue::stops::mark_turn_whole(&ground.db, id, whole).await {
-    eprintln!("job {id}: the words its turn went out on were not marked: {}", why.detail);
+  if let Err(why) = agency_server::queue::stops::mark_send_whole(&ground.db, id, whole).await {
+    eprintln!("job {id}: the words its send went out on were not marked: {}", why.detail);
   }
 
   let item_agent = item_agent_of_job(ground, id).await;
@@ -6192,7 +6192,7 @@ pub async fn launched<S: Sessions + Send + Sync>(
   .await
 }
 
-// The tool node the job stands at, none where it stands at no stage or at a node that runs a turn.
+// The tool node the job stands at, none where it stands at no stage or at a node that runs a send.
 async fn tool_node(ground: &Ground, id: i64) -> Result<Option<Node>, String> {
   let standing = crate::job_review::standing(&ground.db, id).await.map_err(|why| why.error)?;
   let Some(stage) = standing.stage else { return Ok(None) };
@@ -6205,7 +6205,7 @@ async fn tool_node(ground: &Ground, id: i64) -> Result<Option<Node>, String> {
   )
 }
 
-/// The tool `node` names called for the job, in place of a turn: the end of the stage, or none where the job was
+/// The tool `node` names called for the job, in place of a send: the end of the stage, or none where the job was
 /// called off. Its report is what the tool wrote, and the stage's word that its step is done is said for it. A tool
 /// that failed or was refused says no word, so its report, which names why, goes to the examiner as a step left
 /// unsaid. The node of a branch of a fork names its `branch`.
@@ -6255,8 +6255,8 @@ pub(crate) async fn called_tool(
   Ok(Some(("ended".to_owned(), None, Some(report), None)))
 }
 
-/// One turn of a branch of a job's fork, opened on `words` in a new session: its end, or none where the job was
-/// called off before it came. The job's checkout stands as the turn that forked left it.
+/// One send of a branch of a job's fork, opened on `words` in a new session: its end, or none where the job was
+/// called off before it came. The job's checkout stands as the send that forked left it.
 pub(crate) async fn launched_branch<S: Sessions + Send + Sync>(
   ground: &Ground,
   sessions: Arc<S>,
@@ -6312,10 +6312,10 @@ async fn kept_prompt(db: &sea_orm::DatabaseConnection, id: i64, prompt: &str) {
   }
 }
 
-// What a job's turn's end makes of the job, its run closed with it.
-/// Why a job's turn ended short kept on the job, as the engine's error kind names it; a turn the engine names no
+// What a job's send's end makes of the job, its run closed with it.
+/// Why a job's send ended short kept on the job, as the engine's error kind names it; a send the engine names no
 /// error for leaves what stands.
-async fn noted_cause(ground: &Ground, id: i64, end: &agent_session::TurnEnd) {
+async fn noted_cause(ground: &Ground, id: i64, end: &agent_session::SendEnd) {
   let Some(kind) = end.engine_error.as_ref().and_then(|engine| engine.kind.clone()) else {
     return;
   };
@@ -6327,12 +6327,12 @@ async fn noted_cause(ground: &Ground, id: i64, end: &agent_session::TurnEnd) {
   )
   .await
   {
-    eprintln!("job {id}: why its turn ended was not kept: {}", why.detail);
+    eprintln!("job {id}: why its send ended was not kept: {}", why.detail);
   }
 }
 
-async fn ended_of(ground: &Ground, ledger: i64, end: agent_session::TurnEnd) -> Ended {
-  let spent = turn_spent(&end);
+async fn ended_of(ground: &Ground, ledger: i64, end: agent_session::SendEnd) -> Ended {
+  let spent = send_spent(&end);
   let context = end.reply.as_ref().and_then(|reply| reply.context_tokens);
   let (outcome, report) = ended_by(end.outcome, ended_on(&end), end.reason);
 
@@ -6341,7 +6341,7 @@ async fn ended_of(ground: &Ground, ledger: i64, end: agent_session::TurnEnd) -> 
   ("ended".to_owned(), outcome, report, spent)
 }
 
-// A job turn's run closed in the ledger as the turn ended, with what it spent.
+// A job send's run closed in the ledger as the send ended, with what it spent.
 async fn closed(
   ground: &Ground,
   ledger: i64,
@@ -6516,7 +6516,7 @@ impl Route for ReadJob {
 
 agency_server::moved!(ReadJob);
 
-/// Whether this process carries a turn of the job now: what a server standing apart from the pipeline asks before
+/// Whether this process carries a send of the job now: what a server standing apart from the pipeline asks before
 /// it closes an ended job's open run as cut.
 pub struct ReadJobCarried;
 
@@ -6550,7 +6550,7 @@ pub(crate) async fn carry_waiting(ground: &Ground, members: &mut [Value]) {
 
   job_waits::carry(&marks, members);
 
-  // The two marks of a job that makes no progress: its turn standing still, and its check failing again over
+  // The two marks of a job that makes no progress: its send standing still, and its check failing again over
   // checkouts nobody changed, each with its moment (docs/api.md, 「assignments and jobs」).
   let held = crate::job_checks::Marks::read(&ground.db).await;
 
@@ -6566,12 +6566,12 @@ pub(crate) async fn carry_waiting(ground: &Ground, members: &mut [Value]) {
   }
 }
 
-// How often a stop looks again whether the job's turn has ended.
+// How often a stop looks again whether the job's send has ended.
 const STOP_LOOK: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// A job stopped by asking its turn to end (docs/api.md, 「assignments and jobs」): the reason kept as its stop
-/// mark and its run cancelled, then waited on, however long the turn's own ending takes, until the turn's
-/// end has written the job stopped with that reason. A job no turn carries is written stopped at once.
+/// A job stopped by asking its send to end (docs/api.md, 「assignments and jobs」): the reason kept as its stop
+/// mark and its run cancelled, then waited on, however long the send's own ending takes, until the send's
+/// end has written the job stopped with that reason. A job no send carries is written stopped at once.
 pub async fn stop_job(ground: &Ground, stops: &RunStops, id: i64, reason: &str) -> Result<Value, Refused> {
   let db = &ground.db;
   let (member, _) = job(db, id).await?;
@@ -6583,7 +6583,7 @@ pub async fn stop_job(ground: &Ground, stops: &RunStops, id: i64, reason: &str) 
 
   let run_name = member["runName"].as_str().filter(|name| !name.is_empty()).map(str::to_owned);
   let kept = match &run_name {
-    Some(name) => agency_server::turn_pickup::kept(db, name).await,
+    Some(name) => agency_server::run_pickup::kept(db, name).await,
     None => false,
   };
 
@@ -6598,7 +6598,7 @@ pub async fn stop_job(ground: &Ground, stops: &RunStops, id: i64, reason: &str) 
   cancel_branches(db, stops, id, &mut branches).await?;
 
   if is_carrying(id) || kept || !branches.is_empty() {
-    // The turn has ended once the job's end is written and nothing carries or keeps the turn any more, so
+    // The send has ended once the job's end is written and nothing carries or keeps the send any more, so
     // the worker reads idle by the time the stop answers.
     loop {
       // A job that forked while it was being stopped names branches the first pass did not.
@@ -6608,7 +6608,7 @@ pub async fn stop_job(ground: &Ground, stops: &RunStops, id: i64, reason: &str) 
       let mut held = is_carrying(id);
 
       for name in run_name.iter().chain(&branches) {
-        held = held || agency_server::turn_pickup::kept(db, name).await;
+        held = held || agency_server::run_pickup::kept(db, name).await;
       }
 
       if !held && !matches!(member["state"].as_str(), Some("starting" | "running" | "reviewing")) {
@@ -6630,9 +6630,9 @@ pub async fn stop_job(ground: &Ground, stops: &RunStops, id: i64, reason: &str) 
     }
   }
 
-  // No turn carries it: the stop is written here, as the turn's end would have written it, its run log
-  // standing for the handoff of a session no turn holds.
-  println!("job {id}: stop consumed: no turn carried it: {}", reason.trim());
+  // No send carries it: the stop is written here, as the send's end would have written it, its run log
+  // standing for the handoff of a session no send holds.
+  println!("job {id}: stop consumed: no send carried it: {}", reason.trim());
   job_handoff_noted(
     ground,
     id,
@@ -6689,17 +6689,17 @@ async fn cancel_branches(
   Ok(waits)
 }
 
-/// A job's stage moved to another seat while its turn is carried: the sentence kept as the job's move mark and its
-/// run cancelled, with no wait on the turn's own ending. What the cut turn did is dropped and the same stage is
-/// handed back on the new seat from the words the turn went out with (docs/job-review.md, 「A stage moved to
-/// another seat」). Answers whether a turn was asked; false where nothing carries the job, whose next turn then goes
+/// A job's stage moved to another seat while its send is carried: the sentence kept as the job's move mark and its
+/// run cancelled, with no wait on the send's own ending. What the cut send did is dropped and the same stage is
+/// handed back on the new seat from the words the send went out with (docs/job-review.md, 「A stage moved to
+/// another seat」). Answers whether a send was asked; false where nothing carries the job, whose next send then goes
 /// out on the new seat as it is.
-pub async fn move_turn(ground: &Ground, stops: &RunStops, id: i64, why: &str) -> Result<bool, Refused> {
+pub async fn move_send(ground: &Ground, stops: &RunStops, id: i64, why: &str) -> Result<bool, Refused> {
   let db = &ground.db;
   let (member, _) = job(db, id).await?;
   let run_name = member["runName"].as_str().filter(|name| !name.is_empty()).map(str::to_owned);
   let kept = match &run_name {
-    Some(name) => agency_server::turn_pickup::kept(db, name).await,
+    Some(name) => agency_server::run_pickup::kept(db, name).await,
     None => false,
   };
 
@@ -6735,7 +6735,7 @@ pub async fn pane_died(ground: &Ground, worker: &str, code: i32, last: &str) -> 
   for row in rows {
     let Ok(id) = row.try_get::<i64>("", "id") else { continue };
 
-    job_turn_ended(ground, id, agent_session::TurnEnd::failed("pane-death", &reason, None)).await;
+    job_send_ended(ground, id, agent_session::SendEnd::failed("pane-death", &reason, None)).await;
     ended.push(id);
   }
 
@@ -6776,7 +6776,7 @@ impl Route for PaneDeath {
 
 agency_server::moved!(PaneDeath);
 
-/// End a job with its outcome, or stop it, its turn asked to end first.
+/// End a job with its outcome, or stop it, its send asked to end first.
 pub struct ChangeJob;
 
 impl Route for ChangeJob {

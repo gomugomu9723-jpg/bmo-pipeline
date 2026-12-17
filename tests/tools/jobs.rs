@@ -72,13 +72,13 @@ fn text(answer: &tool_call::Answer) -> String {
 async fn each_entry_asks_its_route_for_the_supervisor_the_record_is_held_by() {
   let asked = Asked::default();
   let control = agency(asked.clone()).await;
-  // The record of a room's own program names its place, whose run record holds the room and the messages its turn
+  // The record of a room's own program names its place, whose run record holds the room and the messages its send
   // answers.
   let place = tempfile::tempdir().unwrap();
 
   std::fs::write(
     place.path().join("run.json"),
-    json!({ "env": { "BMO_TURN_CHAT": "-9", "BMO_TURN_MESSAGES": "41,42" } }).to_string(),
+    json!({ "env": { "BMO_RUN_CHAT": "-9", "BMO_RUN_MESSAGES": "41,42" } }).to_string(),
   )
   .unwrap();
 

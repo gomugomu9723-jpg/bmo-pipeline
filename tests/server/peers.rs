@@ -840,7 +840,7 @@ impl Sheet {
 
 // The sheet the supervisor a job works for left is one of the entries the reading attaches with no pick, so the
 // job takes it onto its first prompt even with no instruction to say lines: what attaches goes to a lineless
-// turn too.
+// send too.
 #[tokio::test]
 async fn a_job_takes_the_sheet_of_the_supervisor_it_works_for_even_with_no_instruction() {
   use agency_jobs::control::work::referenced;

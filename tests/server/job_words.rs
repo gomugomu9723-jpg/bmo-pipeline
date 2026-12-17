@@ -1,8 +1,8 @@
-//! Words for a running job (docs/agent-control.md, 「Words for a running job」): a job's session id, its current
-//! one or an earlier turn's, addresses the job while it runs and is refused as ended only once it has ended; a
-//! word said while a turn of the job works goes into that turn; and a note added to the job's item is kept for
-//! its next turn, carried there, and never lost to a turn that did not carry it; and a server gives its sessions
-//! numbers past every one the store names, so an id never names two sessions across restarts.
+//! Words for a running job (docs/agent-control.md, 「Words for a running job」): a job's words, said by its id,
+//! are kept while it runs and refused as ended only once it has ended; a word said while a send of the job works
+//! goes into that send; and a note added to the job's item is kept for its next send, carried there, and never
+//! lost to a send that did not carry it; and a server gives its sessions numbers past every one the store names,
+//! so an id never names two sessions across restarts.
 
 use std::future::Future;
 use std::time::Duration;
@@ -13,10 +13,10 @@ use agency_jobs::job_words;
 use agency_jobs::job_words::Note;
 use agency_jobs::words;
 use agency_server::door::aside;
-use agency_server::door::turn::AsideOutcome;
+use agency_server::door::resident::AsideOutcome;
 use agency_server::now_ms;
 use agency_server::peers::gate::NoGate;
-use agency_server::turn_pickup::{InFlight, keep};
+use agency_server::run_pickup::{InFlight, keep};
 
 use crate::support::gates;
 use crate::support::scratch::Scratch;
@@ -73,7 +73,7 @@ async fn post(port: u16, token: &str, path: &str, body: Value) -> (u16, Value) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_job_s_sessions_take_words_while_it_runs_and_refuse_them_only_once_it_has_ended() {
+async fn a_jobs_words_are_kept_while_it_runs_and_refused_only_once_it_has_ended() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let data = home.path().join("data");
@@ -81,9 +81,9 @@ async fn a_job_s_sessions_take_words_while_it_runs_and_refuse_them_only_once_it_
 
   std::fs::create_dir_all(&data).unwrap();
 
-  // Under review between stages: its last turn's session is gone, and an earlier stage's session was another.
+  // Under review between stages: its last send's session is gone, with an earlier stage's session recorded.
   job(&scratch, 61, 7, "reviewing", "worker@run:9", Some(0)).await;
-  // Running, its turn in a session this server never held, as after agency's restart.
+  // Running, its send in a session this server never held, as after agency's restart.
   job(&scratch, 66, 11, "running", "worker@run:3", Some(0)).await;
   scratch
     .run(
@@ -95,19 +95,19 @@ async fn a_job_s_sessions_take_words_while_it_runs_and_refuse_them_only_once_it_
   let server = standing::stand_server(home.path(), &data, &scratch.address(), token);
   let port = server.port;
 
-  for path in ["/sessions/worker@run:9/words", "/sessions/worker@run:4/words", "/jobs/61/words"] {
-    let (status, said) = post(port, token, path, json!({ "words": "more" })).await;
+  for words in ["more", "and more", "still more"] {
+    let (status, said) = post(port, token, "/jobs/61/words", json!({ "words": words })).await;
 
-    assert_eq!(status, 201, "{path}: {said}");
+    assert_eq!(status, 201, "{words}: {said}");
     assert_eq!(
       (said["said"].clone(), said["jobId"].clone()),
       (json!("kept"), json!(61)),
-      "{path}: {said}"
+      "{words}: {said}"
     );
   }
 
   // A running job's session is no longer refused as ended.
-  let (status, said) = post(port, token, "/sessions/worker@run:3/words", json!({ "words": "more" })).await;
+  let (status, said) = post(port, token, "/jobs/66/words", json!({ "words": "more" })).await;
 
   assert_eq!((status, said["jobId"].clone()), (201, json!(66)), "{said}");
   assert_ne!(said["code"], json!("run-ended"), "{said}");
@@ -128,33 +128,30 @@ async fn a_job_s_sessions_take_words_while_it_runs_and_refuse_them_only_once_it_
     json!("unknown-job")
   );
 
-  // Every word said was kept for the job's next turn, which carries them all.
+  // Every word said was kept for the job's next send, which carries them all.
   let kept = job_words::carried(scratch.db(), &NoGate, 61).await;
 
   assert_eq!(kept.behind("stage 2").matches("more").count(), 4, "{kept:?}");
 
-  // Once the job has ended, its sessions refuse words as ended.
+  // Once the job has ended, its words are refused as ended.
   scratch.run(r#"UPDATE "jobs" SET "state" = 'ended' WHERE "id" = 61"#, vec![]).await;
 
-  for path in ["/sessions/worker@run:9/words", "/jobs/61/words"] {
-    let (status, said) = post(port, token, path, json!({ "words": "more" })).await;
+  let (status, said) = post(port, token, "/jobs/61/words", json!({ "words": "more" })).await;
 
-    assert_eq!((status, said["code"].clone()), (410, json!("run-ended")), "{path}: {said}");
-  }
+  assert_eq!((status, said["code"].clone()), (410, json!("run-ended")), "{said}");
 }
 
 #[tokio::test]
-async fn a_word_said_to_a_running_job_goes_into_the_turn_it_works_now_and_waits_for_the_next_otherwise() {
+async fn a_word_said_to_a_running_job_goes_into_the_send_it_works_now_and_waits_for_the_next_otherwise() {
   let scratch = Scratch::new().await;
   let db = scratch.db().clone();
 
   job(&scratch, 62, 7, "running", "worker@run:3", Some(0)).await;
-  // The job's turn in flight, as a turn this process sent or one it picked up across a restart keeps it.
+  // The job's send in flight, as a send this process sent or one it picked up across a restart keeps it.
   keep(
     &db,
     &InFlight {
       session: "worker@run:3".into(),
-      turn: 1,
       run: "job-62".into(),
       key: None,
       agent: "worker".into(),
@@ -175,7 +172,7 @@ async fn a_word_said_to_a_running_job_goes_into_the_turn_it_works_now_and_waits_
     async move { job_words::say(&db, &NoGate, &running, "check the other branch too", "owner", None).await }
   });
 
-  // The turn's door takes the offer at its look.
+  // The send's door takes the offer at its look.
   let mut offered = None;
 
   until(|| {
@@ -196,10 +193,10 @@ async fn a_word_said_to_a_running_job_goes_into_the_turn_it_works_now_and_waits_
   assert_eq!(
     job_words::carried(&db, &NoGate, 62).await.text,
     None,
-    "a word the turn took is not carried again"
+    "a word the send took is not carried again"
   );
 
-  // A turn that ends before taking a word leaves it for the job's next turn.
+  // A send that ends before taking a word leaves it for the job's next send.
   drop(listening);
 
   let said = job_words::say(&db, &NoGate, &running, "and update the document", "owner", None)
@@ -213,11 +210,11 @@ async fn a_word_said_to_a_running_job_goes_into_the_turn_it_works_now_and_waits_
       .await
       .behind("stage 3")
       .ends_with("and update the document"),
-    "the kept word follows the next turn's own prompt"
+    "the kept word follows the next send's own prompt"
   );
 }
 
-// A note that reaches a turn settling the plan, a stage that is not examined, is no new instruction there: the
+// A note that reaches a send settling the plan, a stage that is not examined, is no new instruction there: the
 // paragraph it goes in behind says to do none of its work now and name it in the plan; at a stage after it the note
 // goes in behind the ordinary paragraph (docs/agent-control.md, 「A note added to the job's item is a word of its
 // orderer's」).
@@ -228,7 +225,7 @@ async fn a_note_reaching_the_plan_asks_none_of_its_work_now() {
   // for one claim.
   const JOB: i64 = 6771;
 
-  // What a note added at `stage` of a two-stage review goes into the job's next turn behind.
+  // What a note added at `stage` of a two-stage review goes into the job's next send behind.
   async fn handed_at(stage: i64) -> String {
     let scratch = Scratch::new().await;
     let db = scratch.db().clone();
@@ -249,7 +246,7 @@ async fn a_note_reaching_the_plan_asks_none_of_its_work_now() {
     .unwrap();
 
     job_words::note_added(&db, &gates::none(), &Default::default(), note).await.unwrap();
-    // The offer to the job's turn goes on apart; the note is read once that offer has kept it.
+    // The offer to the job's send goes on apart; the note is read once that offer has kept it.
     until(|| {
       let db = db.clone();
 
@@ -273,7 +270,7 @@ async fn a_note_reaching_the_plan_asks_none_of_its_work_now() {
 }
 
 #[tokio::test]
-async fn a_note_added_to_a_running_job_s_item_reaches_its_next_turn_and_is_never_lost() {
+async fn a_note_added_to_a_running_job_s_item_reaches_its_next_send_and_is_never_lost() {
   let scratch = Scratch::new().await;
   let db = scratch.db().clone();
   let note = |id: i64, actor: &str, text: &str| {
@@ -284,7 +281,7 @@ async fn a_note_added_to_a_running_job_s_item_reaches_its_next_turn_and_is_never
   // Its prompt carried the item's notes up to the third.
   job(&scratch, 63, 8, "reviewing", "worker@run:5", Some(3)).await;
 
-  // Its prompt's own note, its own turn's notes, the job service's records and a handoff, which the turn that
+  // Its prompt's own note, its own send's notes, the job service's records and a handoff, which the send that
   // goes on opens with already, are not handed back to it.
   let handoff = Note::of(&json!({ "id": 9, "itemId": 8, "actorName": "agency", "text": "a handoff",
                                   "labels": { "kind": "handoff", "job": "63", "source": "log" },
@@ -344,7 +341,7 @@ async fn a_note_added_to_a_running_job_s_item_reaches_its_next_turn_and_is_never
     "{prompt}"
   );
 
-  // A turn that did not go out to its end leaves the note for the next, which carries it again.
+  // A send that did not go out to its end leaves the note for the next, which carries it again.
   kept.left(&db).await;
 
   let kept = job_words::carried(&db, &NoGate, 63).await;
@@ -374,7 +371,7 @@ async fn a_server_numbers_its_sessions_past_every_number_a_process_before_it_gav
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
 
-  // Processes before this one gave a job's session the number 41 and an earlier turn of it 57.
+  // Processes before this one gave a job's session the number 41 and an earlier send of it 57.
   job(&scratch, 65, 9, "ended", "worker@run:41", None).await;
   scratch
     .run(
@@ -415,7 +412,7 @@ async fn a_server_numbers_its_sessions_past_every_number_a_process_before_it_gav
 }
 
 #[tokio::test]
-async fn a_word_in_another_language_is_kept_as_said_and_goes_into_the_turn_and_the_next_one_in_english() {
+async fn a_word_in_another_language_is_kept_as_said_and_goes_into_the_send_and_the_next_one_in_english() {
   let scratch = Scratch::new().await;
   let db = scratch.db().clone();
   let greek = "Έλεγξε και τον άλλο κλάδο.";
@@ -433,7 +430,6 @@ async fn a_word_in_another_language_is_kept_as_said_and_goes_into_the_turn_and_t
     &db,
     &InFlight {
       session: "worker@run:6772".into(),
-      turn: 1,
       run: run.clone(),
       key: None,
       agent: "worker".into(),
@@ -468,7 +464,7 @@ async fn a_word_in_another_language_is_kept_as_said_and_goes_into_the_turn_and_t
   listening.said(offered, AsideOutcome::Delivered);
   said.await.unwrap().unwrap().unwrap();
 
-  // A word no turn took is carried by the next in English too, and the store keeps both as said.
+  // A word no send took is carried by the next in English too, and the store keeps both as said.
   drop(listening);
   job_words::say(&db, gate.as_ref(), &running, later, "owner", None)
     .await

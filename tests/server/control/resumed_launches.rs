@@ -1,5 +1,5 @@
 //! A stopped job resumed (docs/api.md, 「assignments and jobs」; docs/job-review.md, 「A stopped job resumed」): a
-//! launch with `resume` is made by the supervisor named in it whoever or whatever its turn was answering, takes
+//! launch with `resume` is made by the supervisor named in it whoever or whatever its send was answering, takes
 //! up the item's job that stopped past its first stage or is past its verification without its close, and runs on
 //! the seat the item's labels name for that stage, the job naming the one it resumed.
 
@@ -73,7 +73,7 @@ async fn jobs_of_item(scratch: &Scratch) -> i64 {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_resume_needs_a_job_stopped_past_its_investigation_and_no_turn_of_its_own() {
+async fn a_resume_needs_a_job_stopped_past_its_investigation_and_no_send_of_its_own() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (peers, vars) = crate::support::peers::stand().await;
@@ -119,7 +119,7 @@ async fn a_resume_needs_a_job_stopped_past_its_investigation_and_no_turn_of_its_
   };
 
   // A job that stopped in the investigation is no resume, and a job that ended with an answer after the one that
-  // stopped past it leaves nothing to take up. The supervisor carries no turn at all: the route reaches its own
+  // stopped past it leaves nothing to take up. The supervisor carries no send at all: the route reaches its own
   // judgement of the item's jobs, and a resume with one to take up is made as its own word
   // (a_resume_takes_the_stopped_stage_s_seat_and_names_the_job_it_resumes).
   ended_at(&scratch, REFUSED, 5, "stopped", None, Some(1)).await;
@@ -152,7 +152,7 @@ async fn a_resume_needs_a_job_stopped_past_its_investigation_and_no_turn_of_its_
 }
 
 // The job a resume of item 51 writes for `holder`, and the seats it took, once its launch has ended it. The
-// supervisor carries no turn at all, and the resume is made just the same.
+// supervisor carries no send at all, and the resume is made just the same.
 async fn resumed_by(scratch: &Scratch, holder: &str) -> (Value, Value) {
   let home = tempfile::tempdir().unwrap();
   let (peers, vars) = crate::support::peers::stand().await;

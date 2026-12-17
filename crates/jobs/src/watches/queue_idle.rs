@@ -176,8 +176,8 @@ pub struct Standing {
   /// room. While it is not, no seat asks for an item and no kept answer is carried out
   /// (docs/agent-control.md, 「A launch waits for room」).
   pub machine_held: Vec<String>,
-  /// The agents holding a job of their own that stands in the machine's turn — its program resting on its own
-  /// background work, or its turn waiting on shell commands alone — by the agent's name. Such a seat is free for
+  /// The agents holding a job of their own that rests — its program resting on its own
+  /// background work, or its send waiting on shell commands alone — by the agent's name. Such a seat is free for
   /// one more job and is no idle agent: the tellings that name what is idle say what its job waits on instead
   /// (docs/agent-control.md, 「When an agent is idle with a job of its own resting」).
   pub resting: BTreeMap<String, Resting>,
@@ -299,8 +299,8 @@ pub fn serves(agent: &RoleAgent, item: &Open) -> bool {
   agent.place.as_deref() == Some(item.queue.as_str())
 }
 
-/// A job a free agent holds that stands in the machine's turn: its number, the item it works, and which part of
-/// the machine's turn holds it, by the code `machine_turn` gives it. The standing tells the oldest such job of a
+/// A job a free agent holds that rests: its number, the item it works, and which part of
+/// resting holds it, by the code `resting` gives it. The standing tells the oldest such job of a
 /// seat, which is the one its rest outlives the others of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Resting {
@@ -309,14 +309,14 @@ pub struct Resting {
   pub holding: &'static str,
 }
 
-// What the machine's turn reads of a job, as the standing's line says it: the words the policy holds for each
+// What the resting reading reads of a job, as the standing's line says it: the words the policy holds for each
 // of its codes.
 pub fn resting_words(holding: &str) -> &'static str {
   let why = &JOB_NOTICES.reasons.why;
 
   match holding {
-    agency_server::turn_waits::HOLDING_WORK => &why.resting_work,
-    agency_server::turn_waits::HOLDING_COMMAND => &why.resting_command,
+    agency_server::run_waits::HOLDING_WORK => &why.resting_work,
+    agency_server::run_waits::HOLDING_COMMAND => &why.resting_command,
     _ => &why.resting_marked,
   }
 }
@@ -1164,13 +1164,13 @@ pub async fn held(
   let busy = agency_server::queue::holds::held_checkouts(db).await?;
   // Busy as a launch reads it, from the same rows (docs/role-agents.md, 「When an agent is busy」).
   let carrying = agency_server::agent_capacity::carried(db, None).await?.full();
-  // The seats holding a job of their own that stands in the machine's turn. Such a seat is free for one more
+  // The seats holding a job of their own that rests. Such a seat is free for one more
   // job — it asks, and an item may start on it — and it is no idle agent: what its own job waits on is told
   // with it instead (docs/agent-control.md, 「When an agent is idle with a job of its own resting」). Which part
-  // of the machine's turn holds it is read off agency's watches, as the mark on its row was written by them; a
-  // mark no watch of agency's names stands as the machine's turn simply.
-  let turn_waits = agency::waits_told().await;
-  let resting: BTreeMap<String, Resting> = crate::job_rows::resting_in_machine_turn(db)
+  // resting holds it is read off agency's watches, as the mark on its row was written by them; a
+  // mark no watch of agency's names stands as resting simply.
+  let run_waits = agency::waits_told().await;
+  let resting: BTreeMap<String, Resting> = crate::job_rows::resting_jobs(db)
     .await?
     .iter()
     .filter_map(|row| {
@@ -1184,8 +1184,8 @@ pub async fn held(
             .ok()
             .flatten()
             .as_deref()
-            .and_then(|run| turn_waits.holding(run))
-            .unwrap_or(agency_server::turn_waits::HOLDING_MARKED),
+            .and_then(|run| run_waits.holding(run))
+            .unwrap_or(agency_server::run_waits::HOLDING_MARKED),
         },
       ))
     })
@@ -1586,7 +1586,7 @@ pub fn reasons(standing: &Standing) -> Vec<agency_server::queue::reasons::Reason
     } else if let Some(why) = standing.unusable.get(&agent.name) {
       ("agent", "unusable", why.clone())
     } else if let Some(one) = standing.resting.get(&agent.name) {
-      // A seat whose own job stands in the machine's turn keeps a row of its own before any idle reading: it
+      // A seat whose own job rests keeps a row of its own before any idle reading: it
       // could take an item, and it is no agent with nothing going on.
       (
         "agent",
@@ -1737,7 +1737,7 @@ pub async fn pass(
     eprintln!("queue: the job service's events were not told: {why}");
   }
 
-  // Words kept for a running job while its turn could not take them are offered to that turn again.
+  // Words kept for a running job while its send could not take them are offered to that send again.
   crate::job_words::offer_kept(db, gate).await;
 
   Ok(())

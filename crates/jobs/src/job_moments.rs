@@ -1,5 +1,5 @@
-//! The job pipeline's answers at the points a job's turn tells its moments at (`job_listener`): a stall, a wake, a
-//! failing run and a looping check told to the orderer of the job's item, and the road the turn moved to kept.
+//! The job pipeline's answers at the points a job's send tells its moments at (`job_listener`): a stall, a wake, a
+//! failing run and a looping check told to the orderer of the job's item, and the road the send moved to kept.
 
 use std::sync::{Arc, Weak};
 
@@ -65,8 +65,8 @@ pub fn wire(ground: &Arc<Ground>) {
   });
 }
 
-/// One moment of a job's turn carried to what follows it; the mark of a check going round in a loop answered, for
-/// the turn to be told.
+/// One moment of a job's send carried to what follows it; the mark of a check going round in a loop answered, for
+/// the send to be told.
 pub async fn heard(ground: &Ground, job: i64, moment: Moment) -> Option<Marked> {
   let (db, vars) = (&ground.db, ground.vars());
 
@@ -112,7 +112,7 @@ pub async fn heard(ground: &Ground, job: i64, moment: Moment) -> Option<Marked> 
         return None;
       }
 
-      // A pipeline standing apart outlives agency's restart: it may wait on this very turn under its key, or have
+      // A pipeline standing apart outlives agency's restart: it may wait on this very send under its key, or have
       // heard its end already.
       if crate::agency::apart().is_some() && !crate::control::work::end_unheard(ground, job).await {
         return None;
@@ -122,9 +122,9 @@ pub async fn heard(ground: &Ground, job: i64, moment: Moment) -> Option<Marked> 
         job_review::session_picked_up(db, job, worked).await;
       }
 
-      let end = agent_session::TurnEnd { prefix, ..*end };
+      let end = agent_session::SendEnd { prefix, ..*end };
 
-      crate::control::work::job_turn_ended(ground, job, end).await;
+      crate::control::work::job_send_ended(ground, job, end).await;
     }
     Moment::Ended => {
       let item = item(ground, job).await?;
@@ -143,7 +143,7 @@ async fn member(ground: &Ground, job: i64) -> Option<Value> {
   match crate::control::work::job(&ground.db, job).await {
     Ok((member, _)) => Some(member),
     Err(why) => {
-      eprintln!("job {job}: its row was not read for a moment of its turn: {}", why.error);
+      eprintln!("job {job}: its row was not read for a moment of its send: {}", why.error);
 
       None
     }
@@ -154,7 +154,7 @@ async fn item(ground: &Ground, job: i64) -> Option<i64> {
   member(ground, job).await?["itemId"].as_i64().filter(|item| *item > 0)
 }
 
-// The login left cannot be asked for the session's handoff: the job's run log stands for it, opening the turn on the
+// The login left cannot be asked for the session's handoff: the job's run log stands for it, opening the send on the
 // next login (docs/sessions.md, 「The handoff a job's session leaves」).
 async fn road_left(ground: &Ground, left: RoadLeft) -> String {
   crate::control::work::add_road(ground, left.job, &left.to, &left.why).await;

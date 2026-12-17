@@ -79,7 +79,6 @@ fn the_instruction_names_the_item_as_queue_news_and_the_room_the_job_answers() {
   assert_eq!(body["run"], 5938);
   assert_eq!(body["summary"], "The job of Job#2224 ended");
   assert_eq!(body["said"]["order"], "Job#2224 done");
-  assert_eq!(body.get("whisper"), None, "a job's end is told in the room");
 }
 
 #[derive(Clone, Debug)]
@@ -524,7 +523,7 @@ async fn a_test_server_s_environment_carries_no_peer_of_the_deployment() {
   }
 }
 
-// A job whose turn ended short says why, in a line of its own; one that ended as it should says nothing of it.
+// A job whose send ended short says why, in a line of its own; one that ended as it should says nothing of it.
 #[test]
 fn a_job_that_ended_short_says_why() {
   let mut looped = member(Some("It kept listing the same folder."), Some("stopped"));

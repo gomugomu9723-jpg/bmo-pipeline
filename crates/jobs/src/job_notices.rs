@@ -741,11 +741,11 @@ pub async fn long_waits(
 }
 
 /// Every job's review long waited told again, raised, and past its park span given up (docs/job-review.md,
-/// 「The checks」): the moment each present review wait began with no turn running marked and cleared once the
+/// 「The checks」): the moment each present review wait began with no send running marked and cleared once the
 /// review moves, each job still so waiting `review_retell_seconds` after its wait was last told told to its
 /// orderer again, each that has waited `review_raise_seconds` told once to the owner's private room as well, and
 /// each that has waited `review_park_seconds` gives its checkout up, its review parked so it holds no seat, and
-/// its orderer told `job-review-held` to hand the turn it waits on. Answers how many were told.
+/// its orderer told `job-review-held` to hand the send it waits on. Answers how many were told.
 pub async fn long_reviews(
   db: &sea_orm::DatabaseConnection,
   vars: &BTreeMap<String, String>,
@@ -758,10 +758,10 @@ pub async fn long_reviews(
 
   let now = agency_server::now_ms();
   let fault = |why: store::Fault| why.detail;
-  // The review waits for a turn agency itself owes: the close's, the stage on the live system's, or the check due
-  // to its orderer. A turn going out is no wait of this clock; an owner's question and a review parked on one are
+  // The review waits for a send agency itself owes: the close's, the stage on the live system's, or the check due
+  // to its orderer. A send going out is no wait of this clock; an owner's question and a review parked on one are
   // a wait that keeps its moment but is told to nobody again.
-  const STANDING: &str = r#""state" = 'reviewing' AND "review_turn" IS NULL
+  const STANDING: &str = r#""state" = 'reviewing' AND "review_step" IS NULL
          AND ("review_check" IS NOT NULL OR COALESCE("review_waits" IN ('close', 'live'), false)
               OR "review_question" IS NOT NULL)"#;
   const TOLD: &str = r#""review_question" IS NULL AND "review_parked" = false"#;
@@ -843,8 +843,8 @@ pub async fn long_reviews(
     let marks: Vec<(&str, &str)> = marks.iter().map(|(key, value)| (*key, value.as_str())).collect();
 
     // A review that never moves past its park span holds no seat: its checkout is given up and its review parked,
-    // so the next turn it is handed takes them again (docs/job-review.md, 「The checks」). The seat is given back
-    // where a job waits for that agent, and the orderer is told so the turn the review waits on can be handed.
+    // so the next send it is handed takes them again (docs/job-review.md, 「The checks」). The seat is given back
+    // where a job waits for that agent, and the orderer is told so the send the review waits on can be handed.
     if since <= park {
       if let Some(assignment) = assignment
         && let Err(why) = store::run(
@@ -901,7 +901,7 @@ pub async fn long_reviews(
         "job-review-waiting",
         item,
         &orderer,
-        format!("The job of Job#{item} stands under review with no turn running"),
+        format!("The job of Job#{item} stands under review with no send running"),
         order,
       );
 
@@ -938,7 +938,7 @@ pub async fn long_reviews(
   Ok(told)
 }
 
-/// A job whose first turn went out on the model `model` told to its orderer (docs/agent-control.md, 「A job's start is told to
+/// A job whose first send went out on the model `model` told to its orderer (docs/agent-control.md, 「A job's start is told to
 /// its orderer」); a deployment naming no job service or no receiver tells nothing, and a notice the store would not
 /// take is said and fails nothing.
 pub async fn tell_started(

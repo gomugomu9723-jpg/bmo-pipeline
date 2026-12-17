@@ -11,9 +11,9 @@ use bmo_agency_client::{
 use serde_json::{Value, json};
 use tool_call::{Answer, Asked, CHAT_VARIABLE, Control, Handed, Session};
 
-/// The run record's variable naming the messages the turn answers, their numbers comma-separated
-/// (agency's `door::place_run::turn_environment`).
-const MESSAGES_VARIABLE: &str = "BMO_TURN_MESSAGES";
+/// The run record's variable naming the messages the send answers, their numbers comma-separated
+/// (agency's `door::place_run::run_environment`).
+const MESSAGES_VARIABLE: &str = "BMO_RUN_MESSAGES";
 
 /// The namespace the entries are shown under, the name the supervisor's own server stands under, so a program
 /// calls each by the same name wherever it stands.
@@ -102,7 +102,7 @@ pub async fn call_with(control: &Control, session: &Session, entry: &str, argume
   let answered = match entry.strip_prefix(&format!("{NAMESPACE}/")) {
     Some("file_item") => match read::<FileItem>(arguments) {
       Ok(item) => {
-        let (room, messages) = answered_turn(session);
+        let (room, messages) = answered_send(session);
         let ask = ItemFilingAsk {
           agent_name: agent,
           room,
@@ -127,7 +127,7 @@ pub async fn call_with(control: &Control, session: &Session, entry: &str, argume
     },
     Some("rewrite_item") => match read::<ItemRewrite>(arguments) {
       Ok(rewrite) => {
-        let (room, messages) = answered_turn(session);
+        let (room, messages) = answered_send(session);
         let ask = ItemRewriteAsk {
           agent_name: agent,
           room,
@@ -194,14 +194,14 @@ pub async fn call_with(control: &Control, session: &Session, entry: &str, argume
   }
 }
 
-// The room and the messages the session's turn answers, read off the run record agency wrote for the calling
-// program (`tool_call::session::Session::turn_variable`): none where its run answers no room, empty where it
+// The room and the messages the session's send answers, read off the run record agency wrote for the calling
+// program (`tool_call::session::Session::run_variable`): none where its run answers no room, empty where it
 // answers no messages. A filing and an instruction carry them so the item can say where and in what words it
 // was asked.
-fn answered_turn(session: &Session) -> (Option<i64>, Vec<i64>) {
-  let room = session.turn_variable(CHAT_VARIABLE).and_then(|room| room.trim().parse().ok());
+fn answered_send(session: &Session) -> (Option<i64>, Vec<i64>) {
+  let room = session.run_variable(CHAT_VARIABLE).and_then(|room| room.trim().parse().ok());
   let messages = session
-    .turn_variable(MESSAGES_VARIABLE)
+    .run_variable(MESSAGES_VARIABLE)
     .map(|messages| messages.split(',').filter_map(|number| number.trim().parse().ok()).collect())
     .unwrap_or_default();
 

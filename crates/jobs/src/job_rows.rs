@@ -12,16 +12,12 @@ pub async fn ended_by_loop(db: &DatabaseConnection, job: i64) -> Result<u64, sto
   store::run(db, r#"UPDATE "jobs" SET "end_cause" = 'loop' WHERE "id" = $1"#, vec![job.into()]).await
 }
 
-/// Whether a job's run holds the machine's turn now, as the machine watch read it.
-pub async fn in_machine_turn(
-  db: &DatabaseConnection,
-  job: i64,
-  in_turn: bool,
-) -> Result<u64, store::Fault> {
+/// Whether a job's run rests now, as the resting watch read it.
+pub async fn mark_resting(db: &DatabaseConnection, job: i64, resting: bool) -> Result<u64, store::Fault> {
   store::run(
     db,
-    r#"UPDATE "jobs" SET "machine_turn" = $2 WHERE "id" = $1"#,
-    vec![job.into(), in_turn.into()],
+    r#"UPDATE "jobs" SET "resting" = $2 WHERE "id" = $1"#,
+    vec![job.into(), resting.into()],
   )
   .await
 }
@@ -46,7 +42,7 @@ pub async fn live_in_checkout(db: &DatabaseConnection, checkout: &str) -> Result
   .await
 }
 
-/// The latest job whose turns went on a session: `id`, `worker_name`, `session_id`, `room_id`.
+/// The latest job whose sends went on a session: `id`, `worker_name`, `session_id`, `room_id`.
 pub async fn latest_of_session(
   db: &DatabaseConnection,
   session: &str,
@@ -99,13 +95,13 @@ pub async fn live_items(db: &DatabaseConnection) -> Result<Vec<QueryResult>, Fau
   .await
 }
 
-/// Every running job marked as holding the machine's turn and naming its agent, oldest first: `id`, `item_id`,
+/// Every running job marked resting and naming its agent, oldest first: `id`, `item_id`,
 /// `item_agent`, `run_name`.
-pub async fn resting_in_machine_turn(db: &DatabaseConnection) -> Result<Vec<QueryResult>, Fault> {
+pub async fn resting_jobs(db: &DatabaseConnection) -> Result<Vec<QueryResult>, Fault> {
   all(
     db,
     r#"SELECT "id", "item_id", "item_agent", "run_name" FROM "jobs"
-         WHERE "machine_turn" AND "state" = 'running'
+         WHERE "resting" AND "state" = 'running'
            AND "item_agent" IS NOT NULL AND "item_agent" <> ''
          ORDER BY "id""#,
     vec![],
@@ -126,12 +122,12 @@ pub async fn went_out_for(db: &DatabaseConnection, agent: &str, since: i64) -> R
 }
 
 /// Every job at work or under review but an item's own, oldest first: `id`, `item_agent`, `state`, `worker_name`,
-/// `machine_turn`, `run_name`.
+/// `resting`, `run_name`.
 pub async fn live_beside(db: &DatabaseConnection, item: i64) -> Result<Vec<QueryResult>, Fault> {
   all(
     db,
     &format!(
-      r#"SELECT "id", "item_agent", "state", "worker_name", "machine_turn", "run_name" FROM "jobs"
+      r#"SELECT "id", "item_agent", "state", "worker_name", "resting", "run_name" FROM "jobs"
        WHERE "state" IN {LIVE} AND "item_id" <> $1
        ORDER BY "id""#
     ),
@@ -194,7 +190,7 @@ pub async fn of_agent(
 }
 
 /// The jobs at work or under review on any of `items`, a JSON array of their ids, oldest first, with what the review
-/// stands on: `id`, `item_id`, `state`, the review's stages, stage, waits, hold, question, check, turn and since,
+/// stands on: `id`, `item_id`, `state`, the review's stages, stage, waits, hold, question, check, step and since,
 /// `run_name`, `item_agent`, and `orderer`, the supervisor who ordered it, else its holder.
 pub async fn live_of_items(db: &DatabaseConnection, items: &str) -> Result<Vec<QueryResult>, Fault> {
   all(
@@ -202,7 +198,7 @@ pub async fn live_of_items(db: &DatabaseConnection, items: &str) -> Result<Vec<Q
     &format!(
       r#"SELECT "id", "item_id", "state", "review_stages", "review_stage", "review_waits", "held_for", "held_kind",
               "held_of", "wait_since", "run_name", "item_agent", "review_parked", "review_question",
-              "review_check", "review_turn", "review_since", "stage_seats"::jsonb ->> 'place' AS "place",
+              "review_check", "review_step", "review_since", "stage_seats"::jsonb ->> 'place' AS "place",
               COALESCE(NULLIF("ordered_by", ''), "holder_name") AS "orderer"
        FROM "jobs"
        WHERE "state" IN {LIVE}

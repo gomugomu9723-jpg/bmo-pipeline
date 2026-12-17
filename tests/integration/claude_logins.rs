@@ -6,9 +6,9 @@
 //! full window once the rest is ended by hand, a limit the windows do not confirm never rests the
 //! login, the rest that closes the last open login is published once, a standing program left on a closed
 //! login is taken down, and a login near its end is renewed in a step of its own: no run holds the account's
-//! lock across its turn, and a second run on it says its wait in its job's log, goes out once that renewal is
-//! done, never after the first run's turn, and ends as the login's failure where the renewal found the login
-//! gone. A login that refuses a job's turn with a 403 rests alone, however far its credential's moment
+//! lock across its send, and a second run on it says its wait in its job's log, goes out once that renewal is
+//! done, never after the first run's send, and ends as the login's failure where the renewal found the login
+//! gone. A login that refuses a job's send with a 403 rests alone, however far its credential's moment
 //! stands, and the job goes out on the next login, its log and its roads naming the login that refused and its
 //! words; a run every login of which refuses ends on the login failure naming each, which a person settles by
 //! signing in.
@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use agency_server::job_run::claude::failure::{AccountFailure, Failure, of_errored, of_unanswered};
 use agency_server::job_run::claude::renewal::{Renewing, lock_path};
-use agency_server::job_run::claude::turn::{JobMoves, JobWaits};
+use agency_server::job_run::claude::send::{JobMoves, JobWaits};
 use agency_server::job_run::claude::walk::{Attempt, PassedOver, Walking, on_accounts};
 use agency_server::keepalive::logins::{node_token_refused, retire_closed};
 use agency_server::lines::pieces::walked_login;
@@ -179,17 +179,17 @@ async fn week(windows: &Keeping, account: &str, used: f64, resets_at: i64, seen_
     .unwrap();
 }
 
-// A turn that meets a limit on the logins named, and answers on any other; every login it was handed is
-// kept. The limit is a full window with its reset unless the turn says otherwise, and where the turn holds
+// A send that meets a limit on the logins named, and answers on any other; every login it was handed is
+// kept. The limit is a full window with its reset unless the send says otherwise, and where the send holds
 // a keeping, the login's weekly window is read full as the limit is met, as the reader finds it.
-struct Turn {
+struct Send {
   full: Vec<&'static str>,
   tried: Vec<Option<String>>,
   said: Option<&'static str>,
   fills: Option<(Keeping, i64)>,
 }
 
-impl Turn {
+impl Send {
   fn full_on(full: Vec<&'static str>) -> Self {
     Self {
       full,
@@ -207,9 +207,9 @@ impl Turn {
   }
 }
 
-impl Renewing for Turn {}
+impl Renewing for Send {}
 
-impl Attempt<String> for Turn {
+impl Attempt<String> for Send {
   async fn attempt(&mut self, account: Option<Account>) -> Result<String, Failure> {
     let id = account.map(|account| account.id);
 
@@ -297,7 +297,7 @@ async fn a_road_naming_no_account_offers_its_supply_s_logins_in_its_own_place_in
 }
 
 // A road naming a login offers it only to a run that may go out on it: its person's own, so another account's run
-// whose road names that login is offered nothing, on a supervisor's turn and on a job's alike, while the owner's own
+// whose road names that login is offered nothing, on a supervisor's send and on a job's alike, while the owner's own
 // run goes out on it (docs/supply.md, 「Who owns a login」).
 #[tokio::test]
 async fn a_road_naming_another_account_s_login_offers_it_to_no_run_of_another_account() {
@@ -323,8 +323,8 @@ async fn a_road_naming_another_account_s_login_offers_it_to_no_run_of_another_ac
     accounts: &named,
     ..bench.walking()
   };
-  let mut theirs = Turn::full_on(vec![]);
-  let mut owners = Turn::full_on(vec![]);
+  let mut theirs = Send::full_on(vec![]);
+  let mut owners = Send::full_on(vec![]);
 
   assert!(on_accounts(&walking, "bmo", Some(70), &mut theirs).await.is_err());
   assert!(theirs.tried.is_empty());
@@ -378,7 +378,7 @@ async fn a_role_s_session_walks_its_seat_s_roads_and_else_the_logins_of_the_acco
     Some("default")
   );
 
-  // Its turn composed as the seat outright, its slot no longer standing: that seat's road still.
+  // Its send composed as the seat outright, its slot no longer standing: that seat's road still.
   bench
     .scratch
     .run(r#"UPDATE "role_slot_requests" SET "state" = 'released'"#, vec![])
@@ -422,12 +422,12 @@ async fn a_run_none_of_whose_logins_answers_goes_out_on_none() {
 
   assert!(open_accounts(bench.judging()).await.unwrap().is_empty());
 
-  let mut turn = Turn::full_on(vec![]);
+  let mut send = Send::full_on(vec![]);
   let walked =
-    on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut turn).await;
+    on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut send).await;
 
   assert_eq!(walked, Err(Failure::limit(Some(reopens), None)));
-  assert!(turn.tried.is_empty());
+  assert!(send.tried.is_empty());
   assert_eq!(bench.setting("rest_until:main").await, None);
 }
 
@@ -436,13 +436,13 @@ async fn a_run_none_of_whose_logins_answers_goes_out_on_none() {
 #[tokio::test]
 async fn a_full_window_rests_the_login_it_was_met_on_and_no_other() {
   let bench = Bench::new().await;
-  let mut turn = Turn::full_on(vec!["main"]);
+  let mut send = Send::full_on(vec!["main"]);
 
   assert_eq!(
-    on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut turn).await,
+    on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut send).await,
     Ok("default".to_owned())
   );
-  assert_eq!(turn.tried, [Some("main".to_owned()), Some("default".to_owned())]);
+  assert_eq!(send.tried, [Some("main".to_owned()), Some("default".to_owned())]);
   assert!(bench.setting("rest_until:main").await.is_some());
   assert_eq!(bench.setting("rest_until:default").await, None);
 
@@ -451,9 +451,9 @@ async fn a_full_window_rests_the_login_it_was_met_on_and_no_other() {
     .run(r#"DELETE FROM "settings" WHERE "key" LIKE 'rest_until%'"#, vec![])
     .await;
 
-  let mut turn = Turn::full_on(vec!["main", "default"]);
+  let mut send = Send::full_on(vec!["main", "default"]);
   let walked =
-    on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut turn).await;
+    on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut send).await;
 
   assert!(matches!(walked, Err(Failure::Limit { account: Some(ref last), .. }) if last == "default"));
   assert!(bench.setting("rest_until:main").await.is_some());
@@ -471,13 +471,13 @@ async fn one_models_limit_rests_that_model_alone_and_another_model_goes_out_on_t
 
   bench.read("main", 0.85, resets, now()).await;
 
-  let mut turn = Turn::saying(vec!["main"], FABLE_LIMIT);
+  let mut send = Send::saying(vec!["main"], FABLE_LIMIT);
 
   assert_eq!(
-    on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut turn).await,
+    on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut send).await,
     Ok("default".to_owned())
   );
-  assert_eq!(turn.tried, [Some("main".to_owned()), Some("default".to_owned())]);
+  assert_eq!(send.tried, [Some("main".to_owned()), Some("default".to_owned())]);
   assert_eq!(bench.setting("rest_until:main").await, None);
 
   let rest: serde_json::Value =
@@ -488,7 +488,7 @@ async fn one_models_limit_rests_that_model_alone_and_another_model_goes_out_on_t
   assert_eq!(bench.walk_on(OPUS).await, ["main", "default"]);
   assert_eq!(bench.walk().await, ["main", "default"]);
 
-  let mut opus = Turn::full_on(vec![]);
+  let mut opus = Send::full_on(vec![]);
 
   assert_eq!(
     on_accounts(&bench.walking_on(OPUS), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut opus).await,
@@ -496,7 +496,7 @@ async fn one_models_limit_rests_that_model_alone_and_another_model_goes_out_on_t
   );
   assert_eq!(opus.tried, [Some("main".to_owned())]);
 
-  let mut both = Turn::saying(vec!["default"], FABLE_LIMIT);
+  let mut both = Send::saying(vec!["default"], FABLE_LIMIT);
   let walked = on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut both)
     .await
     .unwrap_err();
@@ -524,13 +524,13 @@ async fn a_login_ceiling_the_windows_confirm_rests_the_login_and_no_other_limit_
 
   bench.read("main", 0.5, resets, now() - 60).await;
 
-  let mut turn = Turn {
+  let mut send = Send {
     fills: Some((bench.ground.windows.clone(), resets)),
-    ..Turn::saying(vec!["main"], "You've hit your limit")
+    ..Send::saying(vec!["main"], "You've hit your limit")
   };
 
   assert_eq!(
-    on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut turn).await,
+    on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut send).await,
     Ok("default".to_owned())
   );
   assert_eq!(rest_until(bench.judging(), "main").await.unwrap(), Some(resets));
@@ -541,10 +541,10 @@ async fn a_login_ceiling_the_windows_confirm_rests_the_login_and_no_other_limit_
 
   bench.read("default", 0.5, unconfirmed, now() - 60).await;
 
-  let mut turn = Turn::saying(vec!["default"], "You've hit your limit");
+  let mut send = Send::saying(vec!["default"], "You've hit your limit");
 
   assert!(
-    on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut turn)
+    on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut send)
       .await
       .is_err()
   );
@@ -563,7 +563,7 @@ async fn a_login_ceiling_the_windows_confirm_rests_the_login_and_no_other_limit_
 async fn the_rest_that_closes_the_last_login_is_published_once() {
   let bench = Bench::new().await;
   let mut resting = bench.ground.events.subscribe::<DeploymentResting>();
-  let both_full = || Turn::full_on(vec!["main", "default"]);
+  let both_full = || Send::full_on(vec!["main", "default"]);
 
   assert!(matches!(
     on_accounts(&bench.walking(), "bmo", Some(crate::support::grounds::SEED_OWNER), &mut both_full()).await,
@@ -680,7 +680,7 @@ async fn a_moment_in_milliseconds_is_kept_and_read_as_its_second() {
     .await
     .unwrap();
 
-  assert_eq!(bench.setting("rest_until:main").await, Some((at + HOUR).to_string()));
+  assert_eq!(bench.setting("rest_until:main").await, Some(format!("{} limit {at}", at + HOUR)));
   assert_eq!(rest_until(bench.judging(), "main").await.unwrap(), Some(at + HOUR));
 
   bench
@@ -749,16 +749,16 @@ async fn an_organisations_login_holds_the_rest_off_while_it_answers() {
 }
 
 // The loop in a pane starts the program its place holds again on the login written into it, so a program
-// left on a closed login is taken down, while one with a turn in it and one on an open login stand.
+// left on a closed login is taken down, while one with a send in it and one on an open login stand.
 #[tokio::test]
-async fn a_standing_program_on_a_closed_login_is_taken_down_where_no_turn_is_in_it() {
+async fn a_standing_program_on_a_closed_login_is_taken_down_where_no_send_is_in_it() {
   let bench = Bench::new().await;
   let data = bench.data.path();
   let homes = bench.homes.path();
 
   bench.read("main", 1.0, now() + 4 * 24 * HOUR, now()).await;
 
-  let place = |agent: &str, login: &str, turn_open: bool| {
+  let place = |agent: &str, login: &str, send_open: bool| {
     let path = data.join("agent-places").join(agent);
     let env = json!({ "CLAUDE_CONFIG_DIR": homes.join(login) });
     let command = json!({ "args": [PROGRAM, "--resume", "s"], "cwd": "/tmp", "env": env });
@@ -770,7 +770,7 @@ async fn a_standing_program_on_a_closed_login_is_taken_down_where_no_turn_is_in_
     )
     .unwrap();
 
-    if turn_open {
+    if send_open {
       std::fs::write(
         path.join("run.json"),
         json!({ "name": "r", "title": "t", "person": false, "startedAt": 1, "endedAt": null }).to_string(),
@@ -807,7 +807,7 @@ struct Stage {
   waits: Arc<tokio::sync::Notify>,
   renewal_may_end: Arc<tokio::sync::Notify>,
   second_out: Arc<tokio::sync::Notify>,
-  turn_may_end: Arc<tokio::sync::Notify>,
+  send_may_end: Arc<tokio::sync::Notify>,
 }
 
 impl Stage {
@@ -830,7 +830,7 @@ impl Stage {
 }
 
 // The run that takes the account's lock: its renewal waits for the test's word and then writes a credential
-// far from its end, or fails on the login; its turn notes whether the lock is still held and, on `main`, ends
+// far from its end, or fails on the login; its send notes whether the lock is still held and, on `main`, ends
 // only on the test's word.
 struct First {
   stage: Stage,
@@ -871,10 +871,10 @@ impl Attempt<String> for First {
     self.stage.hear(format!("first goes out on {}, the lock held: {held}", account.id));
 
     if account.id == "main" {
-      self.stage.turn_may_end.notified().await;
+      self.stage.send_may_end.notified().await;
     }
 
-    self.stage.hear("first's turn ends".to_owned());
+    self.stage.hear("first's send ends".to_owned());
     Ok(account.id)
   }
 }
@@ -882,7 +882,7 @@ impl Attempt<String> for First {
 // The job the second run is a run of, whose log its waits are written into.
 const SECOND_JOB: i64 = 7;
 
-// The run that finds the lock held: it says what it says into the stage and, as a job's turn does, into its
+// The run that finds the lock held: it says what it says into the stage and, as a job's send does, into its
 // job's log, and it never renews.
 struct Second {
   stage: Stage,
@@ -966,11 +966,11 @@ async fn near_its_end() -> Bench {
   bench
 }
 
-// Two runs on one login near its end: the first takes the lock, renews and lets the lock go before its turn,
+// Two runs on one login near its end: the first takes the lock, renews and lets the lock go before its send,
 // and the second, waiting on that renewal and saying so in its job's log, goes out on what it wrote while the
-// first's turn is still running, the lock free all through that turn.
+// first's send is still running, the lock free all through that send.
 #[tokio::test]
-async fn a_second_run_goes_out_after_the_renewal_not_after_the_first_run_s_turn() {
+async fn a_second_run_goes_out_after_the_renewal_not_after_the_first_run_s_send() {
   let bench = near_its_end().await;
   let main = walk_for_user(bench.judging(), Some(crate::support::grounds::SEED_OWNER), None)
     .await
@@ -1001,31 +1001,31 @@ async fn a_second_run_goes_out_after_the_renewal_not_after_the_first_run_s_turn(
         stage.renewal_may_end.notify_one();
         stage.second_out.notified().await;
 
-        // The first run's turn is still running here: the lock is free and the second's log says it all.
-        let held_in_turn = locks::held(&lock_path(bench.data.path(), &main));
+        // The first run's send is still running here: the lock is free and the second's log says it all.
+        let held_in_send = locks::held(&lock_path(bench.data.path(), &main));
         let gone_out = job_notes(&bench).await;
 
-        stage.turn_may_end.notify_one();
-        (waiting, held_in_turn, gone_out)
+        stage.send_may_end.notify_one();
+        (waiting, held_in_send, gone_out)
       }
     )
   };
-  let (first_walked, second_walked, (waiting, held_in_turn, gone_out)) =
+  let (first_walked, second_walked, (waiting, held_in_send, gone_out)) =
     tokio::time::timeout(BOUND, runs).await.expect("both runs ended");
   let wait = "Waiting for another run to renew the login of Claude account main";
   let out = "Claude account main: another run renewed its login, going out on what it wrote";
 
   assert_eq!(waiting, [wait], "the wait is in the job's log while it waits");
-  assert!(!held_in_turn, "no run holds the account's lock across its turn");
+  assert!(!held_in_send, "no run holds the account's lock across its send");
   assert_eq!(
     gone_out,
     [wait, out],
-    "the job's log says it went out, before the first run's turn ends"
+    "the job's log says it went out, before the first run's send ends"
   );
   assert_eq!(first_walked, Ok("main".to_owned()));
   assert_eq!(second_walked, Ok("main".to_owned()));
   assert!(stage.place("first renewed") < stage.place("first goes out on main, the lock held: false"));
-  assert!(stage.place("second goes out on main") < stage.place("first's turn ends"));
+  assert!(stage.place("second goes out on main") < stage.place("first's send ends"));
   assert!(
     stage.place("second: Waiting for another run to renew the login of Claude account main")
       < stage.place("first renewed")
@@ -1082,11 +1082,11 @@ async fn a_renewal_that_finds_the_login_gone_ends_the_run_waiting_on_it() {
 // What the API's firewall answered a run with, as the resident program leaves it.
 const CLOUDFLARE: &str = "Please run /login · API Error: 403 Attention Required! | Cloudflare";
 
-// The job the refused turns are a turn of, whose log and roads the walk's moves are written into.
+// The job the refused sends are a send of, whose log and roads the walk's moves are written into.
 const REFUSED_JOB: i64 = 9;
 
-// A job's turn the logins named refuse with the firewall's 403 and any other answers, every login it went out
-// on kept; a login passed over is told and kept as a job's turn tells and keeps it, and the prompt the turn
+// A job's send the logins named refuse with the firewall's 403 and any other answers, every login it went out
+// on kept; a login passed over is told and kept as a job's send tells and keeps it, and the prompt the send
 // goes out with on the next login is kept too.
 struct Refusing<'b> {
   refusing: Vec<&'static str>,
@@ -1181,7 +1181,7 @@ async fn refused_job(bench: &Bench) -> (Vec<String>, serde_json::Value) {
 // login, opened with the line saying it continues the work; and the job's log and its roads name the login
 // that refused and its own words.
 #[tokio::test]
-async fn a_login_that_refuses_a_job_s_turn_rests_alone_and_the_job_goes_out_on_the_next() {
+async fn a_login_that_refuses_a_job_s_send_rests_alone_and_the_job_goes_out_on_the_next() {
   let bench = Bench::new().await;
 
   std::fs::write(
@@ -1190,20 +1190,21 @@ async fn a_login_that_refuses_a_job_s_turn_rests_alone_and_the_job_goes_out_on_t
   )
   .unwrap();
 
-  let mut turn = Refusing::of(&bench, vec!["main"]).await;
+  let mut send = Refusing::of(&bench, vec!["main"]).await;
   let walked =
-    on_accounts(&bench.walking(), "coder", Some(crate::support::grounds::SEED_OWNER), &mut turn).await;
+    on_accounts(&bench.walking(), "coder", Some(crate::support::grounds::SEED_OWNER), &mut send).await;
 
   assert_eq!(walked, Ok("default".to_owned()));
-  assert_eq!(turn.tried, ["main", "default"]);
+  assert_eq!(send.tried, ["main", "default"]);
 
-  let rest: i64 = bench.setting("rest_until:main").await.expect("main rests").parse().unwrap();
+  let rest = bench.setting("rest_until:main").await.expect("main rests");
+  let rest: i64 = rest.split_whitespace().next().unwrap().parse().unwrap();
 
   assert!(rest > now() + 20 * 60, "main rests for the provider's span: {rest}");
   assert_eq!(bench.setting("rest_until:default").await, None);
   assert_eq!(bench.walk().await, ["default"], "the rest holds where the credential lifts the mark");
 
-  let why = format!("Claude account main refused the turn: \"{CLOUDFLARE}\"");
+  let why = format!("Claude account main refused the send: \"{CLOUDFLARE}\"");
   let (notes, roads) = refused_job(&bench).await;
 
   assert_eq!(notes, [format!("{why}. The job goes out again on Claude account default.")]);
@@ -1211,7 +1212,7 @@ async fn a_login_that_refuses_a_job_s_turn_rests_alone_and_the_job_goes_out_on_t
   assert_eq!(roads[0]["provider"], "claude-code");
   assert_eq!(roads[0]["reason"], why.as_str());
 
-  let prompt = turn.prompts[0].clone().expect("a prompt for the next login");
+  let prompt = send.prompts[0].clone().expect("a prompt for the next login");
 
   assert!(prompt.contains("already ran on claude-code · claude-opus-5-5 (main)"), "{prompt}");
   assert!(prompt.ends_with("Do the work."), "{prompt}");
@@ -1232,9 +1233,9 @@ async fn a_run_every_login_of_which_refuses_ends_on_the_login_failure_naming_eac
     .unwrap();
   }
 
-  let mut turn = Refusing::of(&bench, vec!["main", "default"]).await;
+  let mut send = Refusing::of(&bench, vec!["main", "default"]).await;
   let walked =
-    on_accounts(&bench.walking(), "coder", Some(crate::support::grounds::SEED_OWNER), &mut turn).await;
+    on_accounts(&bench.walking(), "coder", Some(crate::support::grounds::SEED_OWNER), &mut send).await;
 
   assert_eq!(
     walked,
@@ -1246,7 +1247,7 @@ async fn a_run_every_login_of_which_refuses_ends_on_the_login_failure_naming_eac
       ),
     })
   );
-  assert_eq!(turn.tried, ["main", "default"]);
+  assert_eq!(send.tried, ["main", "default"]);
   assert!(bench.setting("rest_until:main").await.is_some());
   assert!(bench.setting("rest_until:default").await.is_some());
 
@@ -1256,12 +1257,12 @@ async fn a_run_every_login_of_which_refuses_ends_on_the_login_failure_naming_eac
     notes.last().map(String::as_str),
     Some(
       format!(
-        "Claude account default refused the turn: \"{CLOUDFLARE}\". No Claude account of the road is left."
+        "Claude account default refused the send: \"{CLOUDFLARE}\". No Claude account of the road is left."
       )
       .as_str()
     )
   );
-  assert_eq!(turn.prompts.last(), Some(&None));
+  assert_eq!(send.prompts.last(), Some(&None));
 }
 
 // What the CLI answers a run on a login whose sign-in has ended.
@@ -1279,8 +1280,8 @@ fn ended_early() -> String {
   .to_string()
 }
 
-// A job's turn on this machine as the handed login answers it: the logins named answer, a token for the work
-// nodes answers while the turn says so, and anything else is refused as an ended sign-in refuses it, a
+// A job's send on this machine as the handed login answers it: the logins named answer, a token for the work
+// nodes answers while the send says so, and anything else is refused as an ended sign-in refuses it, a
 // renewal among them. Every login it went out on is kept, with what it was handed.
 struct Handed {
   data: std::path::PathBuf,
@@ -1378,13 +1379,13 @@ async fn a_login_here_that_ends_hands_its_runs_to_its_token_and_takes_them_back_
   bench.node_token().await;
   std::fs::write(&credentials, ended_early()).unwrap();
 
-  let mut turn = Handed::of(&bench, vec![]);
+  let mut send = Handed::of(&bench, vec![]);
 
   assert_eq!(
-    on_accounts(&bench.walking(), "coder", Some(crate::support::grounds::SEED_OWNER), &mut turn).await,
+    on_accounts(&bench.walking(), "coder", Some(crate::support::grounds::SEED_OWNER), &mut send).await,
     Ok("main".to_owned())
   );
-  assert_eq!(turn.tried, ["main renewed", "main on its token"]);
+  assert_eq!(send.tried, ["main renewed", "main on its token"]);
   assert!(bench.marked("main").await, "the login here waits for a person");
   assert_eq!(bench.setting("rest_until:main").await, None, "an account on its token takes no rest");
   assert_eq!(bench.walk().await, ["main", "default"], "the account stays open on its token");
@@ -1450,24 +1451,24 @@ async fn a_token_that_fails_here_is_marked_gone_and_the_run_goes_to_the_next_acc
   )
   .unwrap();
 
-  let mut turn = Handed {
+  let mut send = Handed {
     token_answers: false,
     ..Handed::of(&bench, vec!["default"])
   };
   let walked =
-    on_accounts(&bench.walking(), "coder", Some(crate::support::grounds::SEED_OWNER), &mut turn).await;
+    on_accounts(&bench.walking(), "coder", Some(crate::support::grounds::SEED_OWNER), &mut send).await;
 
-  assert_eq!(turn.tried, ["main renewed", "main on its token", "default on its login"]);
+  assert_eq!(send.tried, ["main renewed", "main on its token", "default on its login"]);
   assert_eq!(walked, Ok("default".to_owned()));
   assert!(bench.setting("claude_node_token_gone:main").await.is_some());
   assert_eq!(bench.walk().await, ["default"]);
 }
 
-// A supervisor's turn into a program handed a directory account's token for the work nodes that fails on its
-// login marks that token gone, as a job's run does; a turn that fails on anything else, and a program on the
+// A supervisor's send into a program handed a directory account's token for the work nodes that fails on its
+// login marks that token gone, as a job's run does; a send that fails on anything else, and a program on the
 // login alone, marks nothing.
 #[tokio::test]
-async fn a_turn_refused_on_the_token_for_the_work_nodes_marks_that_token_gone() {
+async fn a_send_refused_on_the_token_for_the_work_nodes_marks_that_token_gone() {
   let bench = Bench::new().await;
 
   bench.node_token().await;

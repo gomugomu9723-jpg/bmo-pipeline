@@ -273,7 +273,7 @@ async fn waited(ground: &Ground, job: i64) -> Option<String> {
   (!lines.is_empty()).then(|| fill_marks(&log.waited, &[("parts", &lines.join("\n"))]))
 }
 
-// The confirmation the job's turn last stopped at, told where its log names the question and the session did
+// The confirmation the job's send last stopped at, told where its log names the question and the session did
 // nothing after it.
 async fn confirmation(db: &DatabaseConnection, job: i64) -> Option<String> {
   let log = &JOB_HANDOFF.log;
@@ -459,7 +459,7 @@ async fn said(db: &DatabaseConnection, job: i64) -> Option<String> {
     .unwrap_or_default();
   let mut runs: Vec<(String, usize)> = Vec::new();
 
-  // The rows come newest first, so the runs are built from the newest line backwards and turned after.
+  // The rows come newest first, so the runs are built from the newest line backwards and reversed after.
   for text in &rows {
     let line = cut(text.trim(), log.tail_chars);
 
@@ -519,8 +519,8 @@ pub async fn noted(ground: &Ground, job: i64, item: i64, handoff: &Handoff) {
   }
 }
 
-/// The handoff of a job whose road stopped answering under its turn, so its session cannot be asked: written
-/// from its run log and noted on its item, for the turn on the next road or login to open on.
+/// The handoff of a job whose road stopped answering under its send, so its session cannot be asked: written
+/// from its run log and noted on its item, for the send on the next road or login to open on.
 pub async fn road_stopped(ground: &Ground, job: i64) -> Handoff {
   let handoff = from_log(ground, job, &JOB_HANDOFF.why.road_stopped).await;
   let item = one(&ground.db, r#"SELECT "item_id" FROM "jobs" WHERE "id" = $1"#, vec![job.into()])

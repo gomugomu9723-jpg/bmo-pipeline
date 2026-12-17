@@ -1,20 +1,20 @@
 //! What a pipeline standing apart reads and asks of agency over its routes (docs/api.md, 「executions」, 「asides」,
-//! 「turn waits」, 「events」 and 「Sessions」) answers as the pipeline reads it in agency's own process.
+//! 「run waits」, 「events」 and 「Sessions」) answers as the pipeline reads it in agency's own process.
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agency_jobs::agency::{self, RunStops, TurnWaits};
+use agency_jobs::agency::{self, RunStops, RunWaits};
 use agency_jobs::events::{EventsRead, Heard, Watch};
 use agency_jobs::sessions::{AgencySessions, JobSessions};
 use agency_jobs::words;
 use agency_server::door::aside;
-use agency_server::door::turn::AsideOutcome;
+use agency_server::door::resident::AsideOutcome;
 use agency_server::events::Named;
 use agency_server::places::Ground;
-use agency_server::turn_waits::{self, HOLDING_COMMAND, HOLDING_WORK, RestRun};
+use agency_server::run_waits::{self, HOLDING_COMMAND, HOLDING_WORK, RestRun};
 use agent_session::{FaultKind, SessionId};
 use axum::extract::{Path, RawQuery};
 use axum::http::{StatusCode, header};
@@ -22,8 +22,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use bmo_agency_client::{
-  AgencyClient, EventsMissed, Session, SessionScope, TurnGoing, TurnInput, TurnInputSaid, TurnWords,
-  WordsSaid,
+  AgencyClient, EventsMissed, SendWords, Session, SessionScope, WordsSaid, WordsTaken,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -90,14 +89,14 @@ async fn words_offered_over_the_routes_are_answered_by_the_run_s_door() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_turn_waits_read_over_the_routes_as_this_process_reads_them() {
+async fn the_run_waits_read_over_the_routes_as_this_process_reads_them() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (_ground, client) = served(&scratch, home.path()).await;
   let (resting, in_command) = ("job-resting-apart", "job-commanding-apart");
 
-  turn_waits::park(resting, true);
-  turn_waits::note_rests(
+  run_waits::park(resting, true);
+  run_waits::note_rests(
     resting,
     vec![RestRun {
       task: "t1".to_owned(),
@@ -106,7 +105,7 @@ async fn the_turn_waits_read_over_the_routes_as_this_process_reads_them() {
       at: 1_000,
     }],
   );
-  turn_waits::read_calls(
+  run_waits::read_calls(
     in_command,
     &[json!({
       "type": "assistant",
@@ -121,7 +120,7 @@ async fn the_turn_waits_read_over_the_routes_as_this_process_reads_them() {
   );
 
   let over = agency::waits_over(&client).await.expect("agency answers its waits");
-  let here = TurnWaits::here();
+  let here = RunWaits::here();
 
   for run in [resting, in_command] {
     assert_eq!(over.run(run), here.run(run));
@@ -134,8 +133,8 @@ async fn the_turn_waits_read_over_the_routes_as_this_process_reads_them() {
   assert!(over.in_command().contains(in_command) && !over.in_command().contains(resting));
   assert_eq!(over.holding("job-unread-apart"), None);
 
-  turn_waits::released(resting);
-  turn_waits::released(in_command);
+  run_waits::released(resting);
+  run_waits::released(in_command);
 }
 
 fn published(events: &agency_server::events::Bus, kind: &'static str, id: i64) {
@@ -254,9 +253,9 @@ async fn a_stream_drained_or_cut_is_asked_again_from_the_last_number_read() {
   }
 }
 
-// An agency holding the role session `working`, a turn of it going, and no other; the words pushed to it are
-// handed on with the turn they were said to.
-async fn holding_a_session() -> (String, UnboundedReceiver<(i64, String)>) {
+// An agency holding the role session `working`, a send of it going, and no other; the words pushed to it are
+// handed on to its session.
+async fn holding_a_session() -> (String, UnboundedReceiver<String>) {
   let (pushed, inputs) = unbounded_channel();
   let router = Router::new()
     .route(
@@ -286,22 +285,19 @@ async fn holding_a_session() -> (String, UnboundedReceiver<(i64, String)>) {
           supervisor: None,
           role: None,
           handoff_lost: false,
-          turn_going: Some(TurnGoing {
-            turn_id: 41,
-            run: "run-41".to_owned(),
-          }),
+          run_going: Some("run-41".to_owned()),
         })
         .into_response()
       }),
     )
     .route(
-      "/sessions/{id}/turns/{turn}/inputs",
-      post(move |Path((_, turn)): Path<(String, i64)>, Json(body): Json<TurnWords>| async move {
-        pushed.send((turn, body.words.clone())).ok();
+      "/sessions/{id}/words",
+      post(move |Path(_): Path<String>, Json(body): Json<SendWords>| async move {
+        pushed.send(body.words.clone()).ok();
 
-        let taken = TurnInput {
+        let taken = WordsTaken {
           words: body.words,
-          said: TurnInputSaid::Delivered,
+          said: WordsSaid::Delivered,
         };
 
         (StatusCode::CREATED, Json(taken))
@@ -312,7 +308,7 @@ async fn holding_a_session() -> (String, UnboundedReceiver<(i64, String)>) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn words_reach_a_run_s_working_turn_over_the_session_routes() {
+async fn words_reach_a_run_s_working_send_over_the_session_routes() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (ground, _stub) = access::ground(&scratch, home.path()).await;
@@ -321,7 +317,7 @@ async fn words_reach_a_run_s_working_turn_over_the_session_routes() {
   let sessions = Arc::new(JobSessions::Over(over));
   let working = SessionId("working".to_owned());
 
-  assert_eq!(sessions.turn_going(&working).await, Ok(Some((41, "run-41".to_owned()))));
+  assert_eq!(sessions.run_going(&working).await, Ok(Some("run-41".to_owned())));
   assert_eq!(
     sessions.held_scope(&SessionId("gone".to_owned())).await.map_err(|fault| fault.kind),
     Err(FaultKind::Unknown)
@@ -333,9 +329,6 @@ async fn words_reach_a_run_s_working_turn_over_the_session_routes() {
     .map_err(|refused| refused.error)
     .unwrap();
 
-  assert_eq!(
-    (sent.said, sent.run.as_deref(), sent.turn_id),
-    (WordsSaid::Delivered, Some("run-41"), Some(41))
-  );
-  assert_eq!(inputs.recv().await, Some((41, "one more thing".to_owned())));
+  assert_eq!((sent.said, sent.run.as_deref()), (WordsSaid::Delivered, Some("run-41")));
+  assert_eq!(inputs.recv().await, Some("one more thing".to_owned()));
 }

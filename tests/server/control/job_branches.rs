@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agency_jobs::job_branches::take_up;
+use agency_jobs::job_moments::heard;
 use agency_jobs::job_review::{carried_on, forget_said, reported, say_done};
-use agency_jobs::job_turn::heard;
 use agency_jobs::node_agents::declaration_name;
 use agency_jobs::pipeline_graph::{Progress, install, stage_of, stand, steps};
 use agency_server::job_listener::Moment;
@@ -13,8 +13,8 @@ use agency_server::places::Ground;
 use agency_server::queue::orderer::JobService;
 use agency_server::queue::{cancels, settings, stops};
 use agency_server::run_ledger::{self, Opening};
-use agency_server::turn_pickup::{self, InFlight};
-use agent_session::TurnEnd;
+use agency_server::run_pickup::{self, InFlight};
+use agent_session::SendEnd;
 use policy::job_review::{Condition, Edge, NodeAgent, Pipeline};
 use serde_json::{Value, json};
 
@@ -53,7 +53,7 @@ async fn forked_job(scratch: &Scratch, worker: &str, job: i64, item: i64) {
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "state" = 'reviewing', "review_waits" = 'branches', "review_turn" = NULL,
+      r#"UPDATE "jobs" SET "state" = 'reviewing', "review_waits" = 'branches', "review_step" = NULL,
            "run_name" = $2, "review_nodes" = $3
          WHERE "id" = $1"#,
       vec![job.into(), format!("job-{job}").into(), nodes.to_string().into()],
@@ -81,7 +81,7 @@ async fn a_job_reads_its_stages_from_the_pipeline_its_nodes_name() {
   assert_eq!((status, keys), (200, NODES.map(Some).to_vec()), "{job}");
 }
 
-// The word of a branch's turn, said under the branch's run name, stands under that branch's own key and not the
+// The word of a branch's send, said under the branch's run name, stands under that branch's own key and not the
 // job's, and is let go with the job's words and no other job's.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_branch_s_word_is_kept_apart_from_the_job_s() {
@@ -265,7 +265,7 @@ async fn forked_out(ground: &Arc<Ground>, sessions: &Arc<StandIn>, job: i64) {
   carried_on(ground.clone(), sessions.clone(), job, handed).await;
 }
 
-// The runs of the turns handed, once `count` of them went out.
+// The runs of the sends handed, once `count` of them went out.
 pub(super) async fn sent(sessions: &StandIn, count: usize) -> Vec<(String, String)> {
   for _ in 0..600 {
     if sessions.runs().len() >= count {
@@ -275,10 +275,10 @@ pub(super) async fn sent(sessions: &StandIn, count: usize) -> Vec<(String, Strin
     tokio::time::sleep(Duration::from_millis(50)).await;
   }
 
-  panic!("{count} turns never went out: {:?}", sessions.runs());
+  panic!("{count} sends never went out: {:?}", sessions.runs());
 }
 
-// The turn of the branch `key` says its step is done and ends with `words`.
+// The send of the branch `key` says its step is done and ends with `words`.
 async fn finish(ground: &Ground, sessions: &StandIn, job: i64, key: &str, words: &str) {
   say_done(ground, job, Some(key), vec![], vec![], None).await.unwrap();
   sessions.release(&format!("job-{job}-branch-{key}"), words);
@@ -287,7 +287,7 @@ async fn finish(ground: &Ground, sessions: &StandIn, job: i64, key: &str, words:
 async fn row(scratch: &Scratch, job: i64) -> Value {
   let row = store::one(
     scratch.db(),
-    r#"SELECT "state", "review_stage", "review_waits", "review_turn", "review_nodes", "stage_taken"
+    r#"SELECT "state", "review_stage", "review_waits", "review_step", "review_nodes", "stage_taken"
        FROM "jobs" WHERE "id" = $1"#,
     vec![job.into()],
   )
@@ -305,7 +305,7 @@ async fn row(scratch: &Scratch, job: i64) -> Value {
     "state": text("state"),
     "stage": row.try_get::<Option<i64>>("", "review_stage").unwrap(),
     "waits": text("review_waits"),
-    "turn": text("review_turn"),
+    "step": text("review_step"),
     "nodes": read("review_nodes")["nodes"],
     "taken": read("stage_taken"),
   })
@@ -353,18 +353,18 @@ async fn two_branches_run_side_by_side_and_the_join_hands_both_reports_on() {
   seated(&scratch, 81).await;
   forked_out(&ground, &sessions, 81).await;
 
-  // Both turns are out before either ends.
-  let turns = sent(&sessions, 2).await;
-  let mut runs: Vec<&str> = turns.iter().map(|(run, _)| run.as_str()).collect();
+  // Both sends are out before either ends.
+  let sends = sent(&sessions, 2).await;
+  let mut runs: Vec<&str> = sends.iter().map(|(run, _)| run.as_str()).collect();
 
   runs.sort_unstable();
   assert_eq!(runs, ["job-81-branch-review_a", "job-81-branch-review_b"]);
-  assert!(turns.iter().all(|(_, words)| words.contains("Investigated: the finding.")), "{turns:?}");
+  assert!(sends.iter().all(|(_, words)| words.contains("Investigated: the finding.")), "{sends:?}");
 
   let at = row(&scratch, 81).await;
 
   assert_eq!(
-    [&at["state"], &at["stage"], &at["waits"], &at["turn"]],
+    [&at["state"], &at["stage"], &at["waits"], &at["step"]],
     [&json!("reviewing"), &json!(4), &json!("branches"), &Value::Null],
     "{at}"
   );
@@ -395,10 +395,10 @@ async fn two_branches_run_side_by_side_and_the_join_hands_both_reports_on() {
 
   finish(&ground, &sessions, 81, "review_b", "B read it all.").await;
 
-  let turns = sent(&sessions, 3).await;
-  let (run, words) = &turns[2];
+  let sends = sent(&sessions, 3).await;
+  let (run, words) = &sends[2];
 
-  assert_eq!((turns.len(), run.as_str()), (3, "job-81"));
+  assert_eq!((sends.len(), run.as_str()), (3, "job-81"));
 
   for report in ["Investigated: the finding.", "A found nothing wrong.", "B read it all."] {
     assert!(words.contains(report), "{report} is not handed on: {words}");
@@ -530,8 +530,8 @@ async fn a_job_holds_no_more_seats_for_its_branches_than_its_most() {
   );
   forked_out(&ground, &sessions, 82).await;
 
-  // A branch naming no agent waits with its own stage wait, and the cap of three branch turns still holds: the
-  // fourth branch waits a turn to end before it enters its wait.
+  // A branch naming no agent waits with its own stage wait, and the cap of three branch sends still holds: the
+  // fourth branch waits a send to end before it enters its wait.
   let mut named: Vec<String> = Vec::new();
 
   for _ in 0..600 {
@@ -549,7 +549,7 @@ async fn a_job_holds_no_more_seats_for_its_branches_than_its_most() {
   assert_eq!(named.len(), 3, "three branches wait, each with its own record: {named:?}");
   named.sort();
   assert_eq!(named, ["review_a", "review_b", "review_c"]);
-  assert!(sessions.runs().is_empty(), "no branch turn goes out while its stage waits");
+  assert!(sessions.runs().is_empty(), "no branch send goes out while its stage waits");
   assert_eq!(branch_seats(&scratch, 82).await, 0);
 
   let agents = agency_server::role_agents::every(scratch.db()).await.unwrap();
@@ -591,8 +591,8 @@ async fn a_job_holds_no_more_seats_for_its_branches_than_its_most() {
     .expect("the answer is carried out")
   );
 
-  let turns = sent(&sessions, 1).await;
-  let (run, _) = &turns[0];
+  let sends = sent(&sessions, 1).await;
+  let (run, _) = &sends[0];
 
   assert_eq!(run, &format!("job-82-branch-{}", asked.key));
   assert_eq!(sessions.runs().len(), 1, "only the branch the supervisor gave a seat goes out");
@@ -601,7 +601,7 @@ async fn a_job_holds_no_more_seats_for_its_branches_than_its_most() {
   finish(&ground, &sessions, 82, &asked.key, "That branch read it all.").await;
   done(&scratch, 82, &asked.key).await;
 
-  // The branch ended, so the fourth branch enters its wait, still no more than three branch turns at once.
+  // The branch ended, so the fourth branch enters its wait, still no more than three branch sends at once.
   for _ in 0..600 {
     let named = agency_jobs::queue::stage_waits::every(scratch.db()).await.unwrap();
     let fourth = named.iter().any(|wait| wait.job == 82 && wait.key == "review_d");
@@ -694,8 +694,8 @@ async fn a_failed_branch_stops_the_other_and_takes_its_fail_edge_then_asks() {
   // A check that says nothing of its step does not pass the work.
   sessions.release("job-84-branch-review_a", "A found a fault.");
 
-  let turns = sent(&sessions, 3).await;
-  let (run, words) = &turns[2];
+  let sends = sent(&sessions, 3).await;
+  let (run, words) = &sends[2];
 
   assert_eq!(run, "job-84");
   assert!(words.contains("A found a fault."), "{words}");
@@ -717,7 +717,7 @@ async fn a_failed_branch_stops_the_other_and_takes_its_fail_edge_then_asks() {
     tokio::time::sleep(Duration::from_millis(50)).await;
   }
 
-  assert!(!cancelled(&scratch, 84, "review_b").await, "the stop is taken back once the turn ended");
+  assert!(!cancelled(&scratch, 84, "review_b").await, "the stop is taken back once the send ended");
   assert_eq!(row(&scratch, 84).await["nodes"], at["nodes"], "a stopped branch's end changes nothing");
 
   say_done(&ground, 84, None, vec![], vec![], None).await.unwrap();
@@ -775,7 +775,7 @@ async fn a_stop_ends_every_branch_and_a_move_waits_for_the_join() {
   }
 
   assert!(cancelled(&scratch, 85, "review_a").await && cancelled(&scratch, 85, "review_b").await);
-  assert!(!stopping.is_finished(), "the stop answers once the branches' turns ended");
+  assert!(!stopping.is_finished(), "the stop answers once the branches' sends ended");
 
   for key in ["review_a", "review_b"] {
     finish(&ground, &sessions, 85, key, "Cut short.").await;
@@ -810,10 +810,10 @@ async fn a_failed_branch_sent_back_goes_past_the_join_with_every_report() {
   assert_eq!([&at["state"], &at["stage"]], [&json!("reviewing"), &json!(3)], "{at}");
   assert_eq!(states(&at), ["done", "done", "running", "waiting", "waiting"], "{at}");
 
-  // The row as a rejection leaves it, the turn it asks for carried.
+  // The row as a rejection leaves it, the send it asks for carried.
   scratch
     .run(
-      r#"UPDATE "jobs" SET "state" = 'running', "review_turn" = 'work', "review_check" = NULL,
+      r#"UPDATE "jobs" SET "state" = 'running', "review_step" = 'work', "review_check" = NULL,
            "review_question" = NULL, "review_words" = NULL
          WHERE "id" = 86"#,
       vec![],
@@ -827,13 +827,13 @@ async fn a_failed_branch_sent_back_goes_past_the_join_with_every_report() {
 
   let at = row(&scratch, 86).await;
 
-  assert_eq!([&at["stage"], &at["turn"]], [&json!(5), &json!("work")], "{at}");
+  assert_eq!([&at["stage"], &at["step"]], [&json!(5), &json!("work")], "{at}");
   assert_eq!(states(&at), ["done", "done", "done", "done", "running"], "{at}");
 
   let carried = scratch
     .count(
-      r#"SELECT COUNT(*) FROM "jobs" WHERE "id" = 86 AND "turn_words" LIKE '%A found nothing wrong.%'
-           AND "turn_words" LIKE '%B read it after all.%'"#,
+      r#"SELECT COUNT(*) FROM "jobs" WHERE "id" = 86 AND "owed_words" LIKE '%A found nothing wrong.%'
+           AND "owed_words" LIKE '%B read it after all.%'"#,
       vec![],
     )
     .await;
@@ -848,7 +848,7 @@ async fn left_forked(scratch: &Scratch, pipeline: &Pipeline, job: i64, at: &str,
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "state" = 'reviewing', "review_waits" = 'branches', "review_turn" = NULL,
+      r#"UPDATE "jobs" SET "state" = 'reviewing', "review_waits" = 'branches', "review_step" = NULL,
            "review_stage" = $2, "review_nodes" = $3, "report" = 'Investigated: the finding.',
            "review_finding" = 'Investigated: the finding.'
          WHERE "id" = $1"#,
@@ -857,7 +857,7 @@ async fn left_forked(scratch: &Scratch, pipeline: &Pipeline, job: i64, at: &str,
     .await;
 }
 
-// A node as a job's row keeps it, its turn out in `session` where one is named.
+// A node as a job's row keeps it, its send out in `session` where one is named.
 fn left(state: &str, job: i64, key: &str, session: Option<&str>, ledger: Option<i64>) -> Value {
   let run = session.map(|_| format!("job-{job}-branch-{key}"));
 
@@ -865,7 +865,7 @@ fn left(state: &str, job: i64, key: &str, session: Option<&str>, ledger: Option<
     "run": run, "ledger": ledger })
 }
 
-// The report of the node `key` kept on the job's item, as its turn's end wrote it.
+// The report of the node `key` kept on the job's item, as its send's end wrote it.
 fn kept_report(peers: &Peers, pipeline: &Pipeline, job: i64, key: &str, words: &str) {
   let stage = stage_of(pipeline, key, steps(pipeline, &[]).len());
   let entry = json!({ "ref": format!("job:{job}"), "kind": "report", "stage": stage, "body": words });
@@ -873,11 +873,11 @@ fn kept_report(peers: &Peers, pipeline: &Pipeline, job: i64, key: &str, words: &
   peers.lock().unwrap().reviews.entry(job + 40).or_default().push(entry);
 }
 
-// The end of the turn of the branch `key` as agency's pickup hands it, its step said done.
+// The end of the send of the branch `key` as agency's pickup hands it, its step said done.
 async fn picked_up(ground: &Ground, job: i64, key: &str, words: &str) {
   say_done(ground, job, Some(key), vec![], vec![], None).await.unwrap();
 
-  let end = TurnEnd::answered(format!("job-{job}-branch-{key}"), words);
+  let end = SendEnd::answered(format!("job-{job}-branch-{key}"), words);
   let moment = Moment::PickedUpEnded {
     worked: None,
     end: Box::new(end),
@@ -912,7 +912,7 @@ async fn each_branch_is_taken_up_by_itself_after_a_restart() {
   };
   let ledger = run_ledger::open(&ground.db, &opening).await.unwrap();
 
-  // A had ended; B's turn goes on; C's ended while nothing heard it; agency let D's go; E had not gone out.
+  // A had ended; B's send goes on; C's ended while nothing heard it; agency let D's go; E had not gone out.
   let nodes = json!({
     "investigation": left("done", 87, "investigation", None, None),
     "review_a": left("done", 87, "review_a", None, None),
@@ -925,11 +925,10 @@ async fn each_branch_is_taken_up_by_itself_after_a_restart() {
 
   left_forked(&scratch, &pipeline, 87, "join", nodes).await;
   kept_report(&peers, &pipeline, 87, "review_a", "A found nothing wrong.");
-  turn_pickup::keep(
+  run_pickup::keep(
     &ground.db,
     &InFlight {
       session: "before-b".to_owned(),
-      turn: 1,
       run: "job-87-branch-review_b".to_owned(),
       key: None,
       agent: "worker-rs".to_owned(),
@@ -957,7 +956,7 @@ async fn each_branch_is_taken_up_by_itself_after_a_restart() {
       )
       .await,
     1,
-    "the run of the turn agency let go is closed"
+    "the run of the send agency let go is closed"
   );
 
   finish(&ground, &sessions, 87, "review_d", "D read it.").await;
@@ -972,12 +971,12 @@ async fn each_branch_is_taken_up_by_itself_after_a_restart() {
     [&json!("branches"), &json!("before-b"), &json!("running")],
     "{at}"
   );
-  assert_eq!(sessions.runs().len(), 2, "the turn that goes on is waited for, not sent again");
+  assert_eq!(sessions.runs().len(), 2, "the send that goes on is waited for, not sent again");
 
   picked_up(&ground, 87, "review_b", "B read it all.").await;
 
-  let turns = sent(&sessions, 3).await;
-  let (run, words) = &turns[2];
+  let sends = sent(&sessions, 3).await;
+  let (run, words) = &sends[2];
 
   assert_eq!(run, "job-87");
 
@@ -1023,8 +1022,8 @@ async fn a_restart_hands_on_a_join_left_behind_and_carries_a_stop_through() {
   stops::mark_job_stopped(&ground.db, 89, "The owner stops it.").await.unwrap();
   take_up(&ground, sessions.clone()).await;
 
-  let turns = sent(&sessions, 1).await;
-  let (run, words) = &turns[0];
+  let sends = sent(&sessions, 1).await;
+  let (run, words) = &sends[0];
 
   assert_eq!(run, "job-88");
   assert!(words.contains("A found nothing wrong.") && words.contains("B read it all."), "{words}");
@@ -1067,7 +1066,7 @@ fn calling(pipeline: &mut Pipeline, key: &str, name: &str) {
   node.tool.as_mut().unwrap().name = name.to_owned();
 }
 
-// A tool node between two others calls its tool with no turn and no seat, and what the tool wrote is the report the
+// A tool node between two others calls its tool with no send and no seat, and what the tool wrote is the report the
 // instruction node after it opens on (docs/job-review.md, 「Stages」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tool_node_calls_its_tool_and_the_instruction_after_it_is_handed_what_it_wrote() {
@@ -1084,11 +1083,11 @@ async fn a_tool_node_calls_its_tool_and_the_instruction_after_it_is_handed_what_
     .await
     .expect("the job goes on");
 
-  // The instruction stage's turn is held by the stand-in, so its carrying is left running and ended with the test.
+  // The instruction stage's send is held by the stand-in, so its carrying is left running and ended with the test.
   let carrying = tokio::spawn(carried_on(ground.clone(), sessions.clone(), 101, handed));
 
-  let turns = sent(&sessions, 1).await;
-  let (run, words) = &turns[0];
+  let sends = sent(&sessions, 1).await;
+  let (run, words) = &sends[0];
 
   assert_eq!(run, "job-101");
   assert!(words.contains("formatted 3 files"), "the tool's report is handed on: {words}");
@@ -1129,7 +1128,7 @@ async fn a_tool_node_calls_its_tool_and_the_instruction_after_it_is_handed_what_
 }
 
 // A tool that fails, says it failed or is refused ends its stage with no word said, and its report, which names why,
-// goes to the supervisor to examine; no turn goes out for it.
+// goes to the supervisor to examine; no send goes out for it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tool_that_fails_puts_its_stage_to_the_supervisor_with_why() {
   for (job, name, why) in [(102, "broken", "disk full"), (103, "refused", "may not call it")] {
@@ -1156,7 +1155,7 @@ async fn a_tool_that_fails_puts_its_stage_to_the_supervisor_with_why() {
     let at = row(&scratch, job).await;
 
     assert_eq!([&at["state"], &at["stage"]], [&json!("reviewing"), &json!(2)], "{name}: {at}");
-    assert!(sessions.runs().is_empty(), "{name}: no turn goes out for a tool: {:?}", sessions.runs());
+    assert!(sessions.runs().is_empty(), "{name}: no send goes out for a tool: {:?}", sessions.runs());
     assert_eq!(host.lock().unwrap().called.len(), 1);
 
     let body = {
@@ -1195,7 +1194,7 @@ async fn reviewing(scratch: &Scratch, job: i64) {
   panic!("job {job} never stood under review: {}", row(scratch, job).await);
 }
 
-// A tool node of a fork calls its tool beside the turn of the other branch, and the join hands both reports on.
+// A tool node of a fork calls its tool beside the send of the other branch, and the join hands both reports on.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tool_node_in_a_fork_calls_its_tool_beside_the_other_branch() {
   let scratch = Scratch::new().await;
@@ -1206,17 +1205,17 @@ async fn a_tool_node_in_a_fork_calls_its_tool_beside_the_other_branch() {
   seated(&scratch, 104).await;
   forked_out(&ground, &sessions, 104).await;
 
-  // Only the other branch is a turn; the tool's branch ended with the call.
-  let turns = sent(&sessions, 1).await;
+  // Only the other branch is a send; the tool's branch ended with the call.
+  let sends = sent(&sessions, 1).await;
 
-  assert_eq!(turns[0].0, "job-104-branch-review_a");
+  assert_eq!(sends[0].0, "job-104-branch-review_a");
   done(&scratch, 104, "review_b").await;
   assert_eq!(host.lock().unwrap().called.len(), 1);
 
   finish(&ground, &sessions, 104, "review_a", "A found nothing wrong.").await;
 
-  let turns = sent(&sessions, 2).await;
-  let (run, words) = &turns[1];
+  let sends = sent(&sessions, 2).await;
+  let (run, words) = &sends[1];
 
   assert_eq!(run, "job-104");
 
@@ -1225,7 +1224,7 @@ async fn a_tool_node_in_a_fork_calls_its_tool_beside_the_other_branch() {
   }
 }
 
-// A branch whose tool failed has failed: the job's own turn is not sent, and the supervisor is asked with its report.
+// A branch whose tool failed has failed: the job's own send is not sent, and the supervisor is asked with its report.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_tool_node_of_a_fork_whose_tool_failed_fails_its_branch() {
   let scratch = Scratch::new().await;

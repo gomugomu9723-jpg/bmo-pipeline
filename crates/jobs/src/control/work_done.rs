@@ -1,7 +1,7 @@
-//! A running job's word that the step its turn works is done (docs/api.md, 「assignments and jobs」;
+//! A running job's word that the step its send works is done (docs/api.md, 「assignments and jobs」;
 //! docs/job-review.md, 「The worker's word that the work is done」). The job's own program says it with `bmo job
 //! done` and its session token, since it holds no control token, and says it only for the job running in its own
-//! checkout. The word is kept for the turn's end to take, which is where the review reads it; nothing is judged here
+//! checkout. The word is kept for the send's end to take, which is where the review reads it; nothing is judged here
 //! but the files no commit took.
 
 use axum::http::{Method, StatusCode};
@@ -232,7 +232,7 @@ impl Route for SayDone {
       blocked,
     };
 
-    println!("job {job_id}: its turn said the work is done");
+    println!("job {job_id}: its send said the work is done");
 
     Ok(answer(StatusCode::CREATED, serde_json::to_value(said).map_err(Refused::failed)?))
   }

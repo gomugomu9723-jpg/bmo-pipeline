@@ -9,7 +9,7 @@
 //! live; a commit waiting for its deployment told once for each commit, never again on another change, a start or
 //! the sender's retelling; a question past its due time taken again owing its parked job's notice again; and a
 //! note added to the item of a running job kept for that job before the cursor moves past it, and offered to its
-//! working turn; a held item's ended wait told once to its orderer; and an item's title asked of the gate as the
+//! working send; a held item's ended wait told once to its orderer; and an item's title asked of the gate as the
 //! item is raised or changed.
 
 use std::sync::Arc;
@@ -818,16 +818,16 @@ async fn a_question_past_its_due_time_taken_again_owes_its_parked_job_s_notice_a
 }
 
 #[tokio::test]
-async fn a_note_added_to_a_running_job_s_item_is_kept_before_the_cursor_moves_and_reaches_its_turn() {
+async fn a_note_added_to_a_running_job_s_item_is_kept_before_the_cursor_moves_and_reaches_its_send() {
   use agency_server::door::aside;
-  use agency_server::door::turn::AsideOutcome;
-  use agency_server::turn_pickup::{InFlight, keep};
+  use agency_server::door::resident::AsideOutcome;
+  use agency_server::run_pickup::{InFlight, keep};
 
   let scratch = Scratch::new().await;
   let db = scratch.db();
   let (peers, vars) = stand().await;
 
-  // A job running on item 8, its prompt composed with the item's notes up to the third, and its turn kept in
+  // A job running on item 8, its prompt composed with the item's notes up to the third, and its send kept in
   // flight with the door listening for words under its run.
   scratch
     .run(
@@ -842,7 +842,6 @@ async fn a_note_added_to_a_running_job_s_item_is_kept_before_the_cursor_moves_an
     db,
     &InFlight {
       session: "worker@run:5".into(),
-      turn: 1,
       run: "job-64".into(),
       key: None,
       agent: "worker".into(),
@@ -887,7 +886,7 @@ async fn a_note_added_to_a_running_job_s_item_is_kept_before_the_cursor_moves_an
   );
   assert!(peers.lock().unwrap().instructed().is_empty(), "a note tells nobody");
 
-  // The turn's door takes it at its next look, behind the paragraph naming it a note of the item.
+  // The send's door takes it at its next look, behind the paragraph naming it a note of the item.
   let offered = tokio::time::timeout(std::time::Duration::from_secs(30), async {
     loop {
       if let Some(offered) = listening.take() {
@@ -898,7 +897,7 @@ async fn a_note_added_to_a_running_job_s_item_is_kept_before_the_cursor_moves_an
     }
   })
   .await
-  .expect("the note was offered to the job's turn");
+  .expect("the note was offered to the job's send");
 
   assert!(offered.words.starts_with("Job#8,"), "the note opens with the head: {}", offered.words);
   assert!(
@@ -909,7 +908,7 @@ async fn a_note_added_to_a_running_job_s_item_is_kept_before_the_cursor_moves_an
   assert!(offered.words.ends_with("Also cover the console's screen."), "{}", offered.words);
   listening.said(offered, AsideOutcome::Delivered);
 
-  // Taken by the turn, it is handed and no later turn carries it again; the event read again keeps nothing new.
+  // Taken by the send, it is handed and no later send carries it again; the event read again keeps nothing new.
   for _ in 0..3000 {
     if scratch
       .count(

@@ -2895,7 +2895,7 @@ async fn stage_job(scratch: &Scratch, job: i64, item: i64, stages: Value) {
   scratch
     .run(
       r#"INSERT INTO "jobs" ("id", "item_id", "lease_id", "holder_name", "assignment_id", "worker_name",
-           "state", "started_at", "prompt", "review_stages", "review_stage", "review_turn", "stage_seats",
+           "state", "started_at", "prompt", "review_stages", "review_stage", "review_step", "stage_seats",
            "review_nodes")
          VALUES ($1, $2, 77, 'harness', $1, 'worker-stage', 'running', 0, 'work', $3, 2, 'work', $4, $5)"#,
       vec![

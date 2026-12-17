@@ -21,7 +21,7 @@ async fn insert(db: &DatabaseConnection, table: &str, columns: Vec<(&str, Value)
 /// The account a supervisor the test names no owner for is filed under.
 pub const OWNER: i64 = 1;
 
-/// A supervisor: one session across every room, the window's turns and a road on Claude Code unless the test
+/// A supervisor: one session across every room, the window's sends and a road on Claude Code unless the test
 /// names otherwise. A supervisor always names a road, so none is laid down without one, and is always someone's,
 /// so one the test names no owner for is `OWNER`'s.
 pub async fn supervisor(db: &DatabaseConnection, name: &str, with: &[(&str, Value)]) {
@@ -29,7 +29,7 @@ pub async fn supervisor(db: &DatabaseConnection, name: &str, with: &[(&str, Valu
 
   for (column, default) in [
     ("session_scope", "agent"),
-    ("turn_shape", "window"),
+    ("prompt_shape", "window"),
     ("provider", "claude-code"),
     ("model", "claude-opus-5"),
   ] {
@@ -55,7 +55,7 @@ pub async fn holders(db: &DatabaseConnection, names: &[&str]) {
   for name in names {
     store::run(
       db,
-      r#"INSERT INTO "supervisors" ("name", "session_scope", "turn_shape", "provider", "model", "owner_account",
+      r#"INSERT INTO "supervisors" ("name", "session_scope", "prompt_shape", "provider", "model", "owner_account",
            "serves_platform", "created_at", "updated_at")
          VALUES ($1, 'agent', 'window', 'claude-code', 'claude-opus-5', $2, 1, 0, 0)
          ON CONFLICT ("name") DO NOTHING"#,

@@ -1,8 +1,8 @@
-//! A job's program that rested on a background task's notice that never went into a turn of its own is woken
+//! A job's program that rested on a background task's notice that never went into a send of its own is woken
 //! with agency's own words, and a session that writes nothing after that is ended. Both are told to its item's
 //! orderer as the notice `job-woken` in agency's outbox (docs/agent-control.md, 「What a round owes, read off
 //! the record」): the wake while it stands, and the second telling in its place. The row is the wake's mark, so
-//! a wake the outbox already owes for the item is not owed twice over, and the notice is let go as the turn ends.
+//! a wake the outbox already owes for the item is not owed twice over, and the notice is let go as the send ends.
 
 use std::collections::BTreeMap;
 
@@ -11,7 +11,7 @@ use policy::job_notices::JOB_NOTICES;
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
 
-use agency_server::door::turn::RoundStanding;
+use agency_server::door::resident::RoundStanding;
 use agency_server::outbox;
 use agency_server::outbox::instruction;
 use agency_server::outbox::{Keep, Notice};
@@ -24,7 +24,7 @@ fn key_of(item: i64) -> String {
   format!("{WOKEN_EVENT}:{item}")
 }
 
-/// Which moment of a job's wait for a notice that never went into a turn is told.
+/// Which moment of a job's wait for a notice that never went into a send is told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Telling {
   /// Agency's own words went into the resting program to take the notice up.
@@ -41,7 +41,7 @@ pub fn told(member: &Value, stood: &RoundStanding, kind: Telling, orderer: &Orde
   let counts = [
     ("item", item.to_string()),
     ("minutes", minutes.to_string()),
-    ("owed", stood.turns_owed.to_string()),
+    ("owed", stood.sends_owed.to_string()),
     ("queued", stood.queued.to_string()),
   ];
   let marks: Vec<(&str, &str)> = counts.iter().map(|(key, value)| (*key, value.as_str())).collect();
@@ -60,7 +60,7 @@ pub fn told(member: &Value, stood: &RoundStanding, kind: Telling, orderer: &Orde
   instruction(WOKEN_EVENT, item, orderer, summary, order)
 }
 
-/// The notice of a job's wake, or of its silence after one, owed to its item's orderer and kept until the turn
+/// The notice of a job's wake, or of its silence after one, owed to its item's orderer and kept until the send
 /// ends; nothing is owed where the job holds no item.
 pub async fn tell(
   db: &DatabaseConnection,

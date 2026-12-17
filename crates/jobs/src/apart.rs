@@ -1,5 +1,5 @@
 //! The pipeline as a program of its own beside agency's server, on its machine and data root: the jobs' routes
-//! answered on a port of its own, their turns, seats and events over agency's routes, its points registered at
+//! answered on a port of its own, their sends, seats and events over agency's routes, its points registered at
 //! agency by address, and the pipeline's clocks (docs/api.md, 「The control port」).
 
 use std::net::SocketAddr;
@@ -26,7 +26,7 @@ use policy::job_notices::JOB_NOTICES;
 use crate::control::job_hooks::AnswerJobHook;
 use crate::control::work;
 use crate::events::{EventsRead, Heard};
-use crate::{clocks, job_turn, seats, sessions, watches};
+use crate::{clocks, job_moments, seats, sessions, watches};
 
 // The setting that keeps the number of the last moment read off agency's stream.
 const MOMENTS_READ: &str = "job-moments-read";
@@ -58,7 +58,7 @@ struct Args {
 /// The program itself.
 pub async fn run() -> ExitCode {
   match serve(Args::parse()).await {
-    // Drained: the process ends now; the turns it waited on go on in agency and are waited on again.
+    // Drained: the process ends now; the sends it waited on go on in agency and are waited on again.
     Ok(()) => {
       println!("agency-pipeline: drained");
       std::process::exit(0)
@@ -101,7 +101,7 @@ async fn serve(args: Args) -> Result<(), String> {
   }
 
   // Its own points are held here before agency's kept registrations are read, its own among them.
-  job_turn::wire(&ground);
+  job_moments::wire(&ground);
   follow_kept(&ground).await;
 
   let listener = control::bind(args.port).await.map_err(|why| format!("the jobs' routes' port: {why}"))?;
@@ -114,13 +114,13 @@ async fn serve(args: Args) -> Result<(), String> {
 
   println!("agency-pipeline: the jobs' routes are served on http://{address}");
 
-  // Registered before any job is taken up, so what its turn asks finds the pipeline.
+  // Registered before any job is taken up, so what its send asks finds the pipeline.
   tokio::select! {
     registered = registered(&agency, address, &token) => registered?,
     () = ground.drain.begun() => return Ok(()),
   }
 
-  // The stream stands before anything is taken up, so no moment of a turn launched here passes unread.
+  // The stream stands before anything is taken up, so no moment of a send launched here passes unread.
   let moments = moments(&ground, agency).await;
 
   clocks::take_up(&ground, &front).await;
@@ -171,7 +171,7 @@ async fn follow_kept(ground: &Ground) {
   }
 }
 
-// The moments of the jobs' turns agency publishes, from the one after the last read on.
+// The moments of the jobs' sends agency publishes, from the one after the last read on.
 async fn moments(ground: &Ground, agency: AgencyClient) -> EventsRead {
   let after = match settings::get(&ground.db, MOMENTS_READ).await {
     Ok(read) => read.and_then(|read| read.parse().ok()),
@@ -203,7 +203,7 @@ async fn hear(ground: Arc<Ground>, mut moments: EventsRead) {
         }
       }
       Heard::Missed(missed) => {
-        eprintln!("agency-pipeline: moments of the jobs' turns are no longer kept: {missed:?}");
+        eprintln!("agency-pipeline: moments of the jobs' sends are no longer kept: {missed:?}");
       }
     }
   }

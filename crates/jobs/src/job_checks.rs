@@ -1,11 +1,11 @@
-//! The checks a job runs, kept so a turn that holds its seat over a check failing again and again, with nothing
+//! The checks a job runs, kept so a send that holds its seat over a check failing again and again, with nothing
 //! of its checkouts changed, is noticed (docs/agent-control.md, 「A check run again over a checkout that did not
-//! change」). Each finished shell command of a job's turn, run in the turn or rested on, that is a check is kept
+//! change」). Each finished shell command of a job's send, run in the send or rested on, that is a check is kept
 //! with its command, what it came to (the runner's counts, else the exit status) and the state of every checkout
 //! the job holds, its head and its working tree. A check failing again with the checkouts as they were, past the
-//! policy's runs and minutes, marks the job: its orderer is told the standing notice `job-looping`, its turn is
+//! policy's runs and minutes, marks the job: its orderer is told the standing notice `job-looping`, its send is
 //! told the same facts, and the mark is answered on the job's reads and the item's states with its moment until a
-//! checkout changes, the check passes or the turn ends. The job is never stopped for it.
+//! checkout changes, the check passes or the send ends. The job is never stopped for it.
 //!
 //! The same check is the command line read before its first pipe, so a tail or a filter put behind a run is no
 //! other check. The checkouts are read by git: the head, its commit's time, and the files that differ from it or
@@ -53,7 +53,7 @@ pub struct Looping {
 }
 
 impl Looping {
-  /// What the job's own turn is told.
+  /// What the job's own send is told.
   pub fn words(&self) -> String {
     fill_marks(
       &JOB_CHECKS.looping_words,
@@ -99,7 +99,7 @@ pub struct Streak {
   since: i64,
 }
 
-// What a job keeps of its checks between turns: the print of its checkouts at the last check, the failing streak
+// What a job keeps of its checks between sends: the print of its checkouts at the last check, the failing streak
 // of each check since, and the mark where one was put.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ledger {
@@ -385,7 +385,7 @@ pub async fn withdraw(db: &DatabaseConnection, vars: &BTreeMap<String, String>, 
   }
 }
 
-/// A job's turn ending: what it kept of its checks forgotten and its mark let go.
+/// A job's send ending: what it kept of its checks forgotten and its mark let go.
 pub async fn ended(db: &DatabaseConnection, vars: &BTreeMap<String, String>, job: i64, item: i64) {
   let _ = settings::forget(db, &ledger_key(job)).await;
 
@@ -394,7 +394,7 @@ pub async fn ended(db: &DatabaseConnection, vars: &BTreeMap<String, String>, job
   }
 }
 
-/// The marks the outbox holds, by item: the looping mark and the moment of each stalled turn
+/// The marks the outbox holds, by item: the looping mark and the moment of each stalled send
 /// (docs/api.md, 「assignments and jobs」).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Marks {
@@ -444,7 +444,7 @@ impl Marks {
   }
 }
 
-/// A finished shell command of a job's turn kept where it is a check, with the state of the job's checkouts; the mark
+/// A finished shell command of a job's send kept where it is a check, with the state of the job's checkouts; the mark
 /// where this run put one.
 pub async fn finished(
   db: &DatabaseConnection,

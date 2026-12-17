@@ -1,15 +1,15 @@
-//! The session a job's review continues (docs/job-review.md, 「The turns the review asks for」; docs/sessions.md,
-//! 「A role's session」) on a road other than Claude Code's own: a turn answered in a place of its own ends
+//! The session a job's review continues (docs/job-review.md, 「The sends the review asks for」; docs/sessions.md,
+//! 「A role's session」) on a road other than Claude Code's own: a send answered in a place of its own ends
 //! naming the session it answered on, the road, the effort and the command key it went out under, so the
-//! review's next turn resumes it; the kept session is named again after agency's restart; and where the named
-//! session's record is gone, the road already written takes the fresh one over, while a turn that keeps no
+//! review's next send resumes it; the kept session is named again after agency's restart; and where the named
+//! session's record is gone, the road already written takes the fresh one over, while a send that keeps no
 //! session of its own is as before.
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
 
 use agency_jobs::control::work::launched;
-use agency_jobs::job_review::{Turn as ReviewTurn, keep_resumption, session_left};
+use agency_jobs::job_review::{ReviewSend, keep_resumption, session_left};
 use agency_server::Service;
 use agency_server::config::Config;
 use agency_server::control::registry::Registration;
@@ -23,11 +23,11 @@ use agency_server::now_ms;
 use agency_server::places::Ground;
 use agency_server::road::Road;
 use agency_server::stand_in::Step;
-use agency_server::supervisor_turn::run::Reply;
-use agent_session::{Opened, Outcome, Scope, TurnAnswer};
+use agency_server::supervisor_run::run::Reply;
+use agent_session::{Opened, Outcome, Scope, SpannedAnswer};
 use harness_providers::Machine;
 use harness_providers::claude_code::ClaudeCode;
-use policy::resident_turn::RESIDENT_TURN;
+use policy::resident_run::RESIDENT_RUN;
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -39,7 +39,7 @@ use crate::support::stand_in::StandIn;
 
 pub(super) const TAKEN: &str = "flash-next";
 
-// The road of the deployment's own model every turn of these tests goes out on.
+// The road of the deployment's own model every send of these tests goes out on.
 fn taken() -> Road {
   Road {
     provider: "registered".into(),
@@ -48,7 +48,7 @@ fn taken() -> Road {
   }
 }
 
-// What a turn on it answered, as the road's run read it from the program's record.
+// What a send on it answered, as the road's run read it from the program's record.
 fn answered(text: &str, session: &str) -> Reply {
   Reply {
     text: text.into(),
@@ -69,7 +69,7 @@ fn answered(text: &str, session: &str) -> Reply {
     context_ratio: Some(0.25),
     context_tokens: Some(50_000),
     account: None,
-    answers: vec![TurnAnswer {
+    answers: vec![SpannedAnswer {
       text: text.into(),
       opened: Opened::Handed,
     }],
@@ -77,10 +77,10 @@ fn answered(text: &str, session: &str) -> Reply {
   }
 }
 
-// A turn answered in a place of its own ends naming the session it answered on, the road and the effort it
-// went out on, and its answer whole: what its job's next turn resumes it by.
+// A send answered in a place of its own ends naming the session it answered on, the road and the effort it
+// went out on, and its answer whole: what its job's next send resumes it by.
 #[test]
-fn a_turn_answered_in_a_place_apart_ends_naming_the_session_it_answered_on() {
+fn a_send_answered_in_a_place_apart_ends_naming_the_session_it_answered_on() {
   let reply = answered("Stage one is done.", "s-1");
   let apart = agent_session::Apart {
     provider: "registered".into(),
@@ -107,14 +107,14 @@ fn a_turn_answered_in_a_place_apart_ends_naming_the_session_it_answered_on() {
   assert_eq!(
     (went.provider.as_str(), went.model.as_str(), went.effort.as_deref()),
     ("registered", TAKEN, Some("high")),
-    "the effort the turn's command was composed at, which its next turn is asked at too"
+    "the effort the send's command was composed at, which its next send is asked at too"
   );
 }
 
-// An end whose reply names no session keeps none for the review. This is what let every turn of a job on a
+// An end whose reply names no session keeps none for the review. This is what let every send of a job on a
 // road whose end dropped the record its answer read open a new session, whole review before it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_end_that_names_no_session_keeps_none_for_the_review() {
+async fn a_send_end_that_names_no_session_keeps_none_for_the_review() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
 
@@ -124,7 +124,7 @@ async fn a_turn_end_that_names_no_session_keeps_none_for_the_review() {
     scratch.db(),
     43,
     &taken(),
-    &agent_session::TurnEnd::answered_of("job-43", "done", vec![]),
+    &agent_session::SendEnd::answered_of("job-43", "done", vec![]),
   )
   .await;
 
@@ -140,9 +140,9 @@ async fn a_turn_end_that_names_no_session_keeps_none_for_the_review() {
   );
 }
 
-// A job on a registered road keeps the session its turn answered on, and the review's next turn goes out on
+// A job on a registered road keeps the session its send answered on, and the review's next send goes out on
 // it named: the session, the road, the effort and the command key stand in the kept record (docs/job-review.md,
-// 「The turns the review asks for」). Until the end names its session, every turn of the job opens a new one.
+// 「The sends the review asks for」). Until the end names its session, every send of the job opens a new one.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_job_on_a_registered_road_keeps_its_session_and_the_review_resumes_it() {
   let scratch = Scratch::new().await;
@@ -153,7 +153,7 @@ async fn a_job_on_a_registered_road_keeps_its_session_and_the_review_resumes_it(
 
   standing_on_registered(&scratch, home.path(), 41, 410).await;
 
-  // The turn the job's first stage answered, in a place of its own on the registered road.
+  // The send the job's first stage answered, in a place of its own on the registered road.
   let end = apart_ended("job-41", &taken(), &job_apart_high(), &answered("Stage one is done.", "s-1"));
   session_left(scratch.db(), 41, &taken(), &end_with_prefix(end, "key-1")).await;
 
@@ -169,7 +169,7 @@ async fn a_job_on_a_registered_road_keeps_its_session_and_the_review_resumes_it(
     "{kept}"
   );
 
-  // The review asks the next turn: it goes out on the session the last turn answered on, named and keyed,
+  // The review asks the next send: it goes out on the session the last send answered on, named and keyed,
   // never a fresh one.
   let left: Resumed = serde_json::from_value(kept.clone()).unwrap();
   let sessions = StandIn::answering(&[("Stage two is done.", "s-1")]);
@@ -178,7 +178,7 @@ async fn a_job_on_a_registered_road_keeps_its_session_and_the_review_resumes_it(
     &ground,
     Some(sessions.clone()),
     41,
-    Some(ReviewTurn {
+    Some(ReviewSend {
       words: "Do stage two now.".into(),
       resume: Some(left),
       fresh: false,
@@ -186,25 +186,25 @@ async fn a_job_on_a_registered_road_keeps_its_session_and_the_review_resumes_it(
   )
   .await
   .unwrap()
-  .expect("the turn went out");
+  .expect("the send went out");
 
   let Scope::Apart(apart) = sessions.started.lock().unwrap()[0].scope.clone() else {
-    panic!("a job's turn goes on an apart session")
+    panic!("a job's send goes on an apart session")
   };
   assert_eq!((apart.provider.as_str(), apart.model.as_str()), ("registered", TAKEN));
-  assert_eq!(apart.resume.as_deref(), Some("s-1"), "the review's turn resumes the job's own session");
+  assert_eq!(apart.resume.as_deref(), Some("s-1"), "the review's send resumes the job's own session");
   assert_eq!(apart.resume_prefix.as_deref(), Some("key-1"), "and carries the key it was opened under");
-  assert!(!apart.fresh, "the job's later turn opens no fresh session");
+  assert!(!apart.fresh, "the job's later send opens no fresh session");
 
-  // The turn answered on that same session: the job keeps it for its next turn.
+  // The send answered on that same session: the job keeps it for its next send.
   let kept = review_session(scratch.db(), 41).await;
   assert_eq!(kept["session"].as_str(), Some("s-1"), "{kept}");
 }
 
-// A stage's turn whose kept seats cannot be read ends as an error naming the job and the column, rather than going
+// A stage's send whose kept seats cannot be read ends as an error naming the job and the column, rather than going
 // out on a seat the job did not take.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_whose_kept_seats_cannot_be_read_ends_naming_the_column() {
+async fn a_send_whose_kept_seats_cannot_be_read_ends_naming_the_column() {
   for column in ["stage_seats", "stage_taken"] {
     let scratch = Scratch::new().await;
     let home = tempfile::tempdir().unwrap();
@@ -224,14 +224,14 @@ async fn a_turn_whose_kept_seats_cannot_be_read_ends_naming_the_column() {
       &ground,
       Some(sessions.clone()),
       43,
-      Some(ReviewTurn {
+      Some(ReviewSend {
         words: "Do stage two now.".into(),
         resume: None,
         fresh: true,
       }),
     )
     .await
-    .expect_err("the turn is refused");
+    .expect_err("the send is refused");
 
     assert!(why.contains("job 43") && why.contains(column), "{column}: {why}");
     assert!(sessions.started.lock().unwrap().is_empty(), "{column}: nothing went out");
@@ -239,7 +239,7 @@ async fn a_turn_whose_kept_seats_cannot_be_read_ends_naming_the_column() {
 }
 
 // A job that goes out again after agency's restart keeps the session its program worked in, read off the
-// execution row and the transcript it left, and its next turn names it again (docs/sessions.md, 「A restart
+// execution row and the transcript it left, and its next send names it again (docs/sessions.md, 「A restart
 // hands the session over」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_registered_job_resumed_after_a_restart_goes_on_in_its_session() {
@@ -251,10 +251,10 @@ async fn a_registered_job_resumed_after_a_restart_goes_on_in_its_session() {
 
   standing_on_registered(&scratch, home.path(), 42, 420).await;
   scratch
-    .run(r#"UPDATE "jobs" SET "turn_words" = 'the stage''s words' WHERE "id" = 42"#, vec![])
+    .run(r#"UPDATE "jobs" SET "owed_words" = 'the stage''s words' WHERE "id" = 42"#, vec![])
     .await;
 
-  // The pickup of the turn whose program did not outlive the restart: the session its transcript names, on
+  // The pickup of the send whose program did not outlive the restart: the session its transcript names, on
   // the road its execution row names.
   let written = Resumed {
     account: None,
@@ -264,7 +264,7 @@ async fn a_registered_job_resumed_after_a_restart_goes_on_in_its_session() {
     effort: None,
     prefix: None,
   };
-  keep_resumption(scratch.db(), 42, &written, &RESIDENT_TURN.resumed_words).await;
+  keep_resumption(scratch.db(), 42, &written, &RESIDENT_RUN.resumed_words).await;
 
   let kept = review_session(scratch.db(), 42).await;
   assert_eq!((kept["provider"].as_str(), kept["session"].as_str()), (Some("registered"), Some("s-9")));
@@ -276,7 +276,7 @@ async fn a_registered_job_resumed_after_a_restart_goes_on_in_its_session() {
     &ground,
     Some(sessions.clone()),
     42,
-    Some(ReviewTurn {
+    Some(ReviewSend {
       words: "Carry on with the stage.".into(),
       resume: Some(left),
       fresh: false,
@@ -284,7 +284,7 @@ async fn a_registered_job_resumed_after_a_restart_goes_on_in_its_session() {
   )
   .await
   .unwrap()
-  .expect("the turn went out");
+  .expect("the send went out");
 
   let Scope::Apart(apart) = &sessions.started.lock().unwrap()[0].scope else {
     panic!("an apart session")
@@ -301,11 +301,11 @@ fn running_plan() -> Vec<String> {
     .collect()
 }
 
-// A job that says its work is done in a turn of its review passes once that turn's end is heard: the word stands
-// through the turn's own end, which reads it before anything lets it go, and agency's own review passes on it
+// A job that says its work is done in a send of its review passes once that send's end is heard: the word stands
+// through the send's own end, which reads it before anything lets it go, and agency's own review passes on it
 // (docs/job-review.md, 「The worker's word that the work is done」).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_word_said_in_a_review_turn_stands_through_the_turn_s_end() {
+async fn a_word_said_in_a_review_step_stands_through_the_send_s_end() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
@@ -323,7 +323,7 @@ async fn a_word_said_in_a_review_turn_stands_through_the_turn_s_end() {
   .unwrap();
   scratch
     .run(
-      r#"UPDATE "jobs" SET "state" = 'running', "review_turn" = 'question', "review_check" = 'promises',
+      r#"UPDATE "jobs" SET "state" = 'running', "review_step" = 'question', "review_check" = 'promises',
            "review_words" = 'Stage two is done.', "review_stages" = $1, "review_stage" = 3, "review_round" = 1
          WHERE "id" = 43"#,
       vec![json!(running_plan())
@@ -337,11 +337,11 @@ async fn a_word_said_in_a_review_turn_stands_through_the_turn_s_end() {
 
   let sessions = StandIn::answering(&[("Nothing is left.", "s-1")]);
 
-  agency_jobs::control::work::carry_review_turn(
+  agency_jobs::control::work::carry_review_send(
     ground.clone(),
     Some(sessions),
     43,
-    ReviewTurn {
+    ReviewSend {
       words: review.self_question.clone(),
       resume: None,
       fresh: false,
@@ -363,15 +363,15 @@ async fn a_word_said_in_a_review_turn_stands_through_the_turn_s_end() {
   assert_eq!(
     state.as_deref(),
     Some("ended"),
-    "the word stood through the turn's end, so the work passed"
+    "the word stood through the send's end, so the work passed"
   );
 }
 
-// Words said into a job are told by the end of the turn they came in, and an answer after it carries none of them:
-// each turn's own end reads which words its reports already told (docs/agent-control.md, 「Words for a running
+// Words said into a job are told by the end of the send they came in, and an answer after it carries none of them:
+// each send's own end reads which words its reports already told (docs/agent-control.md, 「Words for a running
 // job」).
 #[tokio::test(flavor = "multi_thread")]
-async fn words_said_into_a_job_are_told_by_one_turn_s_end_alone() {
+async fn words_said_into_a_job_are_told_by_one_send_s_end_alone() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
@@ -401,25 +401,25 @@ async fn words_said_into_a_job_are_told_by_one_turn_s_end_alone() {
     )
     .await;
 
-  for (turn, answer) in [("work", "Stage two is done."), ("question", "Nothing is left.")] {
+  for (send, answer) in [("work", "Stage two is done."), ("question", "Nothing is left.")] {
     scratch
       .run(
-        r#"UPDATE "jobs" SET "state" = 'running', "review_turn" = $1, "review_stages" = $2, "review_stage" = 2,
+        r#"UPDATE "jobs" SET "state" = 'running', "review_step" = $1, "review_stages" = $2, "review_stage" = 2,
              "review_round" = 1, "review_check" = 'promises', "review_words" = COALESCE("review_words", '')
            WHERE "id" = 44"#,
         vec![
-          turn.into(),
+          send.into(),
           json!(running_plan())
             .to_string()
             .into(),
         ],
       )
       .await;
-    agency_jobs::control::work::carry_review_turn(
+    agency_jobs::control::work::carry_review_send(
       ground.clone(),
       Some(StandIn::answering(&[(answer, "s-1")])),
       44,
-      ReviewTurn {
+      ReviewSend {
         words: "Go on.".into(),
         resume: None,
         fresh: false,
@@ -430,7 +430,7 @@ async fn words_said_into_a_job_are_told_by_one_turn_s_end_alone() {
 
   assert!(
     kept("review_words").await.contains("rebase onto main before you close"),
-    "the report of the turn the words came in tells them"
+    "the report of the send the words came in tells them"
   );
 
   let told: Value = serde_json::from_str(&kept("review_told").await).unwrap_or(Value::Null);
@@ -440,11 +440,11 @@ async fn words_said_into_a_job_are_told_by_one_turn_s_end_alone() {
   assert!(told.get("words").is_none(), "the told record carries no words: {told}");
 }
 
-// A stage moved while its handed-over turn is at work goes on in a new session opened on the words the cut turn
-// went out with, its answer dropped, once, though the turn itself ended naming a session of its own
+// A stage moved while its handed-over send is at work goes on in a new session opened on the words the cut send
+// went out with, its answer dropped, once, though the send itself ended naming a session of its own
 // (docs/job-review.md, 「A stage moved to another seat」).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_moved_stage_opens_its_new_session_on_the_words_its_turn_went_out_with_once() {
+async fn a_moved_stage_opens_its_new_session_on_the_words_its_send_went_out_with_once() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
@@ -456,7 +456,7 @@ async fn a_moved_stage_opens_its_new_session_on_the_words_its_turn_went_out_with
   standing_on_registered(&scratch, home.path(), 45, 450).await;
   scratch
     .run(
-      r#"UPDATE "jobs" SET "state" = 'running', "review_turn" = 'work', "review_stages" = $1, "review_stage" = 2,
+      r#"UPDATE "jobs" SET "state" = 'running', "review_step" = 'work', "review_stages" = $1, "review_stage" = 2,
            "review_round" = 1
          WHERE "id" = 45"#,
       vec![json!(running_plan())
@@ -468,11 +468,11 @@ async fn a_moved_stage_opens_its_new_session_on_the_words_its_turn_went_out_with
   let sessions = StandIn::answering(&[(handoff, "s-1"), ("Carrying on.", "s-2")]);
 
   *sessions.moving.lock().unwrap() = Some((scratch.db().clone(), 45));
-  agency_jobs::control::work::carry_review_turn(
+  agency_jobs::control::work::carry_review_send(
     ground.clone(),
     Some(sessions.clone()),
     45,
-    ReviewTurn {
+    ReviewSend {
       words: words.into(),
       resume: None,
       fresh: true,
@@ -480,11 +480,11 @@ async fn a_moved_stage_opens_its_new_session_on_the_words_its_turn_went_out_with
   )
   .await;
 
-  let turns = sessions.turns();
+  let sends = sessions.sends();
 
-  assert_eq!(turns.len(), 2, "the moved stage's turn went out again: {turns:?}");
+  assert_eq!(sends.len(), 2, "the moved stage's send went out again: {sends:?}");
 
-  let again = &turns[1];
+  let again = &sends[1];
 
   assert_eq!(again.1, None, "the new seat's session resumes none");
   assert!(
@@ -494,12 +494,12 @@ async fn a_moved_stage_opens_its_new_session_on_the_words_its_turn_went_out_with
   );
   assert_eq!(again.2.matches("Do the work.").count(), 1, "the job's prompt stands once: {}", again.2);
   assert_eq!(again.2.matches("Stage two: write the handlers.").count(), 1, "{}", again.2);
-  assert!(!again.2.contains(handoff), "the cut turn's answer is dropped: {}", again.2);
+  assert!(!again.2.contains(handoff), "the cut send's answer is dropped: {}", again.2);
   assert!(!again.2.contains("could not be resumed"), "{}", again.2);
 }
 
 // The registration the tests' jobs run on, offered at one node, the worker role's order put on it at the
-// effort its turns are composed at, and the job of the item pinned to it, under review.
+// effort its sends are composed at, and the job of the item pinned to it, under review.
 pub(super) async fn standing_on_registered(scratch: &Scratch, home: &std::path::Path, id: i64, item: i64) {
   let now = now_ms();
 
@@ -573,8 +573,8 @@ fn job_apart_high() -> agent_session::Apart {
   }
 }
 
-// The end of a turn whose command stood under the key given, as the backend hands it with it.
-fn end_with_prefix(mut end: agent_session::TurnEnd, prefix: &str) -> agent_session::TurnEnd {
+// The end of a send whose command stood under the key given, as the backend hands it with it.
+fn end_with_prefix(mut end: agent_session::SendEnd, prefix: &str) -> agent_session::SendEnd {
   end.prefix = Some(prefix.to_owned());
   end
 }
@@ -587,7 +587,7 @@ async fn review_session(db: &impl ConnectionTrait, id: i64) -> Value {
     .unwrap_or_else(|| panic!("the job's row"));
   let text: Option<String> = row.try_get("", "review_session").unwrap();
 
-  serde_json::from_str(&text.expect("the session the turn left")).expect("it reads")
+  serde_json::from_str(&text.expect("the session the send left")).expect("it reads")
 }
 
 // A ground on a scratch store, or a disconnected one where the road reads nothing.
@@ -605,7 +605,7 @@ fn ground_on(db: DatabaseConnection, home: &std::path::Path) -> Ground {
   Ground::new(&service, &machine, None)
 }
 
-// The registration the composed turns name.
+// The registration the composed sends name.
 fn registration() -> Registration {
   Registration {
     name: TAKEN.into(),
@@ -628,7 +628,7 @@ fn registration() -> Registration {
   }
 }
 
-// The turn a role session in a place of its own goes out with, naming a session of its caller's and the
+// The send a role session in a place of its own goes out with, naming a session of its caller's and the
 // words that stand where that session cannot be resumed.
 fn apart_run(
   home: &std::path::Path,
@@ -680,10 +680,10 @@ fn apart_run(
   }
 }
 
-// Where the named session's record stands in the road's keeps the turn goes into it on its own words;
+// Where the named session's record stands in the road's keeps the send goes into it on its own words;
 // where it is gone the fresh session opens on the words that carry what the old one held, never on the
-// bare turn words (docs/sessions.md, 「A role's session may continue a session its caller names」;
-// docs/job-review.md, 「The turns the review asks for」).
+// bare send words (docs/sessions.md, 「A role's session may continue a session its caller names」;
+// docs/job-review.md, 「The sends the review asks for」).
 #[tokio::test]
 async fn a_gone_named_session_on_a_gateway_road_opens_the_fresh_one_on_the_words_that_carry_it() {
   let home = tempfile::tempdir().unwrap();
@@ -722,7 +722,7 @@ async fn a_gone_named_session_on_a_gateway_road_opens_the_fresh_one_on_the_words
   let carried = "## The last session's handoff\n\nStage one read the field.\n\nDo stage two now.";
   let folder = home.path().to_path_buf();
 
-  // The record stands: the turn goes into the session named, on its own words.
+  // The record stands: the send goes into the session named, on its own words.
   let kept = ClaudeCode::records_under(&records, &folder, "s-old").swap_remove(0);
 
   std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
@@ -748,7 +748,7 @@ async fn a_gone_named_session_on_a_gateway_road_opens_the_fresh_one_on_the_words
     composed.command.args
   );
 
-  // The record gone: the same turn opens a session of its own on the words that carry the old one.
+  // The record gone: the same send opens a session of its own on the words that carry the old one.
   std::fs::remove_file(&kept).unwrap();
 
   let gone = compose_stand_in(

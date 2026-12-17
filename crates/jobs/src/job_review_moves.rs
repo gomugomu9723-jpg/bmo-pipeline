@@ -10,7 +10,7 @@ use agency_server::run_log::json::Json;
 
 /// A report handed to its orderer for the check it stands at.
 pub const HANDED: &str = "handed";
-/// A turn's answer to the orderer's question handed back for the check.
+/// A send's answer to the orderer's question handed back for the check.
 pub const ANSWER_HANDED: &str = "answer-handed";
 /// A verifier's failed verdict taken as the orderer's check, the work having been sent back as often as the
 /// ceiling allows.
@@ -34,7 +34,7 @@ pub const RAN_ON: &str = "ran-on";
 /// The work put to the owner, and the owner's ruling on it.
 pub const ESCALATED: &str = "escalated";
 pub const RULED: &str = "ruled";
-/// The close's turn handed over after the examination reached it.
+/// The close's send handed over after the examination reached it.
 pub const CLOSE_HANDED: &str = "close-handed";
 
 /// The words a code is written with; `{who}` stands for the one who made the move.

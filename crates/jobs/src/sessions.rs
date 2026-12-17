@@ -1,4 +1,4 @@
-//! What carries the pipeline's turns: the session backend of its own process, or agency's session routes over
+//! What carries the pipeline's sends: the session backend of its own process, or agency's session routes over
 //! HTTP where `AGENCY_JOB_SESSIONS=http` asks for them (docs/api.md, 「Sessions」).
 
 use std::future::Future;
@@ -9,12 +9,12 @@ use agency_server::control::{Call, Front};
 use agency_server::herdr_backend::Shared;
 use agency_server::places::Ground;
 use agent_session::{
-  Answer, Apart, Aside, Context, Conversation, Fault, FaultKind, JobMark, Output, Resume, Scope, Session,
-  SessionId, Sessions, Start, State, Turn, TurnContext, TurnEnd,
+  Answer, Apart, Aside, Context, Conversation, Fault, FaultKind, JobMark, Output, Resume, Scope, Send,
+  SendContext, SendEnd, Session, SessionId, Sessions, Start, State,
 };
 use bmo_agency_client::{
-  AgencyClient, Answer as Answered, ClientFailure, FoldAsk, ListSessionsQuery, RoadParts, SessionChange,
-  SessionScope, SessionStart, TurnInputSaid, TurnInterrupt, TurnSend, TurnWords,
+  AgencyClient, Answer as Answered, ClientFailure, FoldAsk, ListSessionsQuery, RoadParts, SendAsk,
+  SendWords, SessionChange, SessionScope, SessionStart, WordsSaid,
 };
 use serde_json::{Value, json};
 
@@ -23,7 +23,7 @@ const VARIABLE: &str = "AGENCY_JOB_SESSIONS";
 // Filled by the server program's pipeline alone, as it takes up what the last process left.
 static OVER: OnceLock<Arc<JobSessions>> = OnceLock::new();
 
-/// The session contract the pipeline's turns go through.
+/// The session contract the pipeline's sends go through.
 pub enum JobSessions {
   Here(Shared),
   Over(AgencySessions),
@@ -89,13 +89,11 @@ impl JobSessions {
     }
   }
 
-  /// The turn a session carries now: its id and the run it goes out as, none while it carries no turn.
-  pub async fn turn_going(&self, session: &SessionId) -> Result<Option<(i64, String)>, Fault> {
+  /// The run a session carries now, none while it carries none.
+  pub async fn run_going(&self, session: &SessionId) -> Result<Option<String>, Fault> {
     match self {
-      Self::Here(here) => Ok(here.turn_going(session)),
-      Self::Over(over) => {
-        Ok(over.member(session).await?.turn_going.map(|going| (going.turn_id, going.run)))
-      }
+      Self::Here(here) => Ok(here.run_going(session)),
+      Self::Over(over) => Ok(over.member(session).await?.run_going),
     }
   }
 
@@ -139,18 +137,12 @@ impl Sessions for JobSessions {
     delegated!(self.switch(session, provider, model))
   }
 
-  async fn send_turn(&self, turn: Turn) -> Result<TurnEnd, Fault> {
-    delegated!(self.send_turn(turn))
+  async fn send(&self, send: Send) -> Result<SendEnd, Fault> {
+    delegated!(self.send(send))
   }
 
-  async fn push(
-    &self,
-    session: &SessionId,
-    turn: i64,
-    words: &str,
-    files: &[String],
-  ) -> Result<Aside, Fault> {
-    delegated!(self.push(session, turn, words, files))
+  async fn push(&self, session: &SessionId, words: &str, files: &[String]) -> Result<Aside, Fault> {
+    delegated!(self.push(session, words, files))
   }
 
   async fn read_state(&self, session: &SessionId, model: Option<&str>) -> Result<State, Fault> {
@@ -161,12 +153,12 @@ impl Sessions for JobSessions {
     delegated!(self.answer(session, question, answer))
   }
 
-  async fn output(&self, session: &SessionId, turn: Option<i64>) -> Result<Output, Fault> {
-    delegated!(self.output(session, turn))
+  async fn output(&self, session: &SessionId) -> Result<Output, Fault> {
+    delegated!(self.output(session))
   }
 
-  async fn interrupt(&self, session: &SessionId, turn: i64) -> Result<(), Fault> {
-    delegated!(self.interrupt(session, turn))
+  async fn interrupt(&self, session: &SessionId) -> Result<(), Fault> {
+    delegated!(self.interrupt(session))
   }
 
   async fn fold(&self, session: &SessionId) -> Result<(), Fault> {
@@ -183,7 +175,7 @@ impl Sessions for JobSessions {
 }
 
 /// The sessions of an agency reached by its routes with the control token, as the job pipeline drives them: it
-/// starts a role's session and sends a job's turns, and refuses what the routes would not carry whole.
+/// starts a role's session and carries a job's sends, and refuses what the routes would not carry whole.
 pub struct AgencySessions {
   client: AgencyClient,
   ground: Arc<Ground>,
@@ -208,29 +200,29 @@ impl AgencySessions {
     self.asked(|| self.client.get_session(&session.0)).await
   }
 
-  /// The end of the job's turn that went out into a session, waited for under its key or answered as kept: a send
-  /// repeated under a key begins no turn of its own.
+  /// The end of the job's send that went out into a session, waited for under its key or answered as kept: a send
+  /// repeated under a key begins no send of its own.
   pub(crate) async fn attach(
     &self,
     session: &SessionId,
     job: JobMark,
     words: String,
-  ) -> Result<TurnEnd, Fault> {
-    let body = TurnSend {
+  ) -> Result<SendEnd, Fault> {
+    let body = SendAsk {
       prompt: words,
-      key: Some(turn_key(job.job, &session.0)),
+      key: Some(send_key(job.job, &session.0)),
       job: Some(job.job),
       item: job.item,
-      ..TurnSend::default()
+      ..SendAsk::default()
     };
-    let sent = self.asked(|| self.client.create_sessions_turns(&session.0, &body)).await?;
+    let sent = self.asked(|| self.client.create_sessions_messages(&session.0, &body)).await?;
 
-    ended(sent.end)
+    ended(sent)
   }
 }
 
-/// The key a job's turn goes out under, its session standing for that one turn.
-pub(crate) fn turn_key(job: i64, session: &str) -> String {
+/// The key a job's send goes out under, its session standing for that one send.
+pub(crate) fn send_key(job: i64, session: &str) -> String {
   format!("job-{job}-{session}")
 }
 
@@ -292,10 +284,16 @@ fn faulted(failure: ClientFailure) -> Fault {
 }
 
 fn kind_of(code: &str) -> FaultKind {
-  [FaultKind::Unknown, FaultKind::UnknownTurn, FaultKind::Busy, FaultKind::Unreachable]
-    .into_iter()
-    .find(|kind| kind.code() == code)
-    .unwrap_or(FaultKind::Refused)
+  [
+    FaultKind::Unknown,
+    FaultKind::NoRun,
+    FaultKind::RunEnded,
+    FaultKind::Busy,
+    FaultKind::Unreachable,
+  ]
+  .into_iter()
+  .find(|kind| kind.code() == code)
+  .unwrap_or(FaultKind::Refused)
 }
 
 fn refused(why: impl Into<String>) -> Fault {
@@ -356,15 +354,17 @@ fn resume_named(resume: &Resume) -> Option<Value> {
   }
 }
 
-// The end a send's answer carries whole, or the fault of a turn the backend refused once it had begun.
-fn ended(end: Option<Value>) -> Result<TurnEnd, Fault> {
-  let end = end.ok_or_else(|| refused("the send's answer carries no end"))?;
-  let fault = end["refused"].as_str().map(kind_of);
-  let end: TurnEnd =
-    serde_json::from_value(end).map_err(|why| refused(format!("the turn's end did not read: {why}")))?;
+// The end a send's answer carries whole, or the fault of a send the backend refused once it had begun.
+fn ended(sent: bmo_agency_client::SendEnd) -> Result<SendEnd, Fault> {
+  let fault = sent.refused.as_deref().map(kind_of);
+  let reason = sent.reason.clone().unwrap_or_default();
+  let value =
+    serde_json::to_value(&sent).map_err(|why| refused(format!("the send's end did not read: {why}")))?;
+  let end: SendEnd =
+    serde_json::from_value(value).map_err(|why| refused(format!("the send's end did not read: {why}")))?;
 
   match fault {
-    Some(kind) => Err(Fault::new(kind, end.reason.unwrap_or_default())),
+    Some(kind) => Err(Fault::new(kind, reason)),
     None => Ok(end),
   }
 }
@@ -424,24 +424,24 @@ impl Sessions for AgencySessions {
     self.asked(|| self.client.change_session(&session.0, &body)).await.map(member_session)
   }
 
-  // A job's turn goes out under a key of its job and session, its session standing for that one turn. The
+  // A job's send goes out under a key of its job and session, its session standing for that one send. The
   // road, effort and folder are the session's, and the route lays the named orderer's own variables on the
-  // turn, so none of them crosses here.
-  async fn send_turn(&self, turn: Turn) -> Result<TurnEnd, Fault> {
-    let carried = TurnContext {
-      job: turn.context.job,
-      work: turn.context.work.clone(),
-      ..TurnContext::default()
+  // send, so none of them crosses here.
+  async fn send(&self, send: Send) -> Result<SendEnd, Fault> {
+    let carried = SendContext {
+      job: send.context.job,
+      work: send.context.work.clone(),
+      ..SendContext::default()
     };
-    let (Some(job), Some(work), true) = (turn.context.job, &turn.context.work, turn.context == carried)
+    let (Some(job), Some(work), true) = (send.context.job, &send.context.work, send.context == carried)
     else {
-      return Err(refused("the pipeline sends a job's work turn alone"));
+      return Err(refused("the pipeline sends a job's work send alone"));
     };
     let orderer = crate::control::work::orderer_of_job(&self.ground, job.job).await.map_err(refused)?;
-    let session = turn.session.0;
-    let body = TurnSend {
-      prompt: turn.prompt,
-      key: Some(turn_key(job.job, &session)),
+    let session = send.session.0;
+    let body = SendAsk {
+      prompt: send.prompt,
+      key: Some(send_key(job.job, &session)),
       job: Some(job.job),
       item: job.item,
       name: Some(work.name.clone()),
@@ -452,35 +452,25 @@ impl Sessions for AgencySessions {
       resume: resume_named(&work.resume),
       hears_words: Some(work.hears_words),
       orderer: Some(orderer),
-      ..TurnSend::default()
+      ..SendAsk::default()
     };
-    let sent = self.asked(|| self.client.create_sessions_turns(&session, &body)).await?;
+    let sent = self.asked(|| self.client.create_sessions_messages(&session, &body)).await?;
 
-    ended(sent.end)
+    ended(sent)
   }
 
   // Asked once: words asked again after a cut could reach the program twice.
-  async fn push(
-    &self,
-    session: &SessionId,
-    turn: i64,
-    words: &str,
-    files: &[String],
-  ) -> Result<Aside, Fault> {
-    let body = TurnWords {
+  async fn push(&self, session: &SessionId, words: &str, files: &[String]) -> Result<Aside, Fault> {
+    let body = SendWords {
       words: words.to_owned(),
       files: Some(files.to_vec()),
     };
-    let input = self
-      .client
-      .create_sessions_turns_inputs(&session.0, turn, &body)
-      .await
-      .map_err(faulted)?;
+    let input = self.client.create_sessions_words(&session.0, &body).await.map_err(faulted)?;
 
     Ok(match input.said {
-      TurnInputSaid::Delivered => Aside::Delivered,
-      TurnInputSaid::Waiting => Aside::Waiting,
-      TurnInputSaid::Refused => Aside::Refused,
+      WordsSaid::Delivered => Aside::Delivered,
+      WordsSaid::Waiting => Aside::Waiting,
+      _ => Aside::Refused,
     })
   }
 
@@ -504,12 +494,8 @@ impl Sessions for AgencySessions {
     ))
   }
 
-  async fn interrupt(&self, session: &SessionId, turn: i64) -> Result<(), Fault> {
-    let body = TurnInterrupt {
-      state: Some("interrupted".to_owned()),
-    };
-
-    self.asked(|| self.client.change_sessions_turn(&session.0, turn, &body)).await.map(drop)
+  async fn interrupt(&self, session: &SessionId) -> Result<(), Fault> {
+    self.asked(|| self.client.create_sessions_interrupt(&session.0)).await.map(drop)
   }
 
   async fn fold(&self, session: &SessionId) -> Result<(), Fault> {

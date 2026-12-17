@@ -224,7 +224,6 @@ async fn a_failed_deployment_is_told_once_to_each_room_of_the_items_it_carries()
     said,
     format!("web {} failed at check: the gate failed; carries Job#71, Job#74", &head[..12])
   );
-  assert_eq!(told[1]["whisper"], true, "a failed deployment is handled quietly");
   assert!(!said.contains("#73"), "an item of another repository: {said}");
   assert!(!said.contains("#75"), "an item waiting on another repository alone: {said}");
 }
@@ -332,7 +331,6 @@ async fn a_run_that_went_live_is_told_to_the_rooms_of_the_items_it_carries() {
   assert_eq!(rooms, [json!(-800), json!(-700)], "one instruction a room: {told:#?}");
   assert_eq!(told[1]["events"], json!(["deploy-live:#71"]));
   assert_eq!(order(&told[1]), format!("web {} live: Job#71", &head[..12]));
-  assert_eq!(told[1].get("whisper"), None, "a deployment gone live is told in the room");
 
   watched(db, &vars, &NoBrain, &roots, &units).await.unwrap();
   assert_eq!(told_as(&peers, "deploy-live:").len(), 4, "a run is judged once");

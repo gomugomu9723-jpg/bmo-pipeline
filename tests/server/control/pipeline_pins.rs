@@ -135,7 +135,7 @@ async fn a_job_launched_on_a_labelled_pipeline_runs_the_version_it_began_on_thro
     serde_json::from_str(&nodes.expect("the job keeps the pipeline it began on")).unwrap();
 
   assert_eq!((pinned.pipeline.as_str(), pinned.version), ("Labelled flow", 1));
-  assert!(pinned.nodes.is_empty(), "no node stands before the job's first turn");
+  assert!(pinned.nodes.is_empty(), "no node stands before the job's first send");
 
   let kept = kept_of(&pinned);
 

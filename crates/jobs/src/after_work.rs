@@ -1,5 +1,5 @@
 //! What is owed once an item's job ends: the memories the orderer's brain holds about the item, added to the
-//! order of the notice that says it ended, so that the supervisor's turn carries them.
+//! order of the notice that says it ended, so that the supervisor's send carries them.
 
 use agency_server::outbox::one_line;
 use agency_server::peers::PeerFault;

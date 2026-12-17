@@ -254,7 +254,7 @@ async fn an_item_s_own_label_stands_over_the_node_s_agent() {
 }
 
 // A job whose launch kept no seat for its stage, a graph installed after it, with its row naming `graph`, at its
-// implementation and asking for its turn: the row once the turn is carried.
+// implementation and asking for its send: the row once the send is carried.
 async fn carried_on(
   scratch: &Scratch,
   ground: Arc<Ground>,
@@ -269,7 +269,7 @@ async fn carried_on(
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_turn" = 'work', "stage_seats" = $2, "role" = 'scout', "item_agent" = NULL,
+      r#"UPDATE "jobs" SET "review_step" = 'work', "stage_seats" = $2, "role" = 'scout', "item_agent" = NULL,
            "review_nodes" = $3 WHERE "id" = $1"#,
       vec![job.into(), seats.to_string().into(), serde_json::to_string(&nodes).unwrap().into()],
     )
@@ -277,11 +277,11 @@ async fn carried_on(
 
   let sessions = StandIn::answering(&[("The stage is done.", "s-1")]);
 
-  work::carry_review_turn(
+  work::carry_review_send(
     ground,
     Some(sessions),
     job,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Do this stage now.".into(),
       resume: None,
       fresh: false,
@@ -358,7 +358,7 @@ async fn a_stage_of_a_graph_installed_after_the_launch_whose_node_names_none_wai
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_turn" = 'work', "stage_seats" = $2, "role" = 'scout', "item_agent" = NULL,
+      r#"UPDATE "jobs" SET "review_step" = 'work', "stage_seats" = $2, "role" = 'scout', "item_agent" = NULL,
            "review_nodes" = $3 WHERE "id" = $1"#,
       vec![job.into(), seats.to_string().into(), serde_json::to_string(&nodes).unwrap().into()],
     )
@@ -371,11 +371,11 @@ async fn a_stage_of_a_graph_installed_after_the_launch_whose_node_names_none_wai
   tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
   let sessions = StandIn::holding();
-  let carried = tokio::spawn(work::carry_review_turn(
+  let carried = tokio::spawn(work::carry_review_send(
     ground.clone(),
     Some(sessions.clone()),
     job,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Do this stage now.".into(),
       resume: None,
       fresh: false,
@@ -437,7 +437,7 @@ async fn a_stage_of_a_graph_installed_after_the_launch_whose_node_names_none_wai
     0,
     "no slot is asked while the stage waits for its supervisor"
   );
-  assert!(sessions.started.lock().unwrap().is_empty(), "no turn goes out while the stage waits");
+  assert!(sessions.started.lock().unwrap().is_empty(), "no send goes out while the stage waits");
 
   let answer = reqwest::Client::new()
     .post(format!("http://127.0.0.1:{port}/job-moves"))
@@ -491,8 +491,8 @@ async fn a_stage_of_a_graph_installed_after_the_launch_whose_node_names_none_wai
 
   let started = sessions.started.lock().unwrap().clone();
 
-  assert_eq!(started.len(), 1, "one turn goes out");
-  assert_eq!(sessions.sent.lock().unwrap().len(), 1, "the turn is handed to its session");
+  assert_eq!(started.len(), 1, "one send goes out");
+  assert_eq!(sessions.sent.lock().unwrap().len(), 1, "the send is handed to its session");
 
   let asked = store::all(
     scratch.db(),
@@ -502,7 +502,7 @@ async fn a_stage_of_a_graph_installed_after_the_launch_whose_node_names_none_wai
   .await
   .unwrap();
 
-  assert_eq!(asked.len(), 1, "the turn asks the line once, by the named agent");
+  assert_eq!(asked.len(), 1, "the send asks the line once, by the named agent");
   assert_eq!(asked[0].try_get::<String>("", "role").unwrap(), "coder");
   assert_eq!(asked[0].try_get::<Option<String>>("", "seat").unwrap().as_deref(), Some("coder-01"));
 

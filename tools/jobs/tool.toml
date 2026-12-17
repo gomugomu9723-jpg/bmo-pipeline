@@ -42,7 +42,7 @@ hints = { destructive = true }
 namespace = "agency"
 name = "move_job"
 title = "Move a job's stage to another seat"
-description = "Change the seat one stage of a starting, running or reviewing job runs on, by the job's id or its item, to one agent or one model of that stage's role; a stage under way goes on at the new seat from its turn's handoff, with no new investigation."
+description = "Change the seat one stage of a starting, running or reviewing job runs on, by the job's id or its item, to one agent or one model of that stage's role; a stage under way goes on at the new seat from its send's handoff, with no new investigation."
 input = "move_job.json"
 manual = "manual.md"
 capabilities = ["jobs.file"]

@@ -197,7 +197,7 @@ async fn a_sender_stopped_mid_telling_leaves_the_check_owed_and_each_start_tells
   assert_eq!(pass(db, &vars).await.unwrap(), 1);
   assert_eq!(kinds(&peers), [json!("job-review:11"), json!("job-review:11")]);
 
-  // The orderer moves and the job's turn runs: the check is no longer due, let go and its last copy withdrawn.
+  // The orderer moves and the job's send runs: the check is no longer due, let go and its last copy withdrawn.
   scratch
     .run(r#"UPDATE "jobs" SET "state" = 'running', "review_check" = NULL WHERE "id" = 7"#, vec![])
     .await;
@@ -289,7 +289,6 @@ async fn a_check_due_whose_row_a_stop_cut_off_is_owed_by_the_sender_as_the_line_
     order,
     "Job#12 review: job 7, stage 1/1, round 1, check promises, on its answer to your question"
   );
-  assert_eq!(told[0]["whisper"], true, "a review's check is handled quietly");
   assert!(owed(db, "job-review:12").await.unwrap()[""].told_at.is_some(), "kept standing");
 
   pass(db, &vars).await.unwrap();
@@ -509,7 +508,7 @@ async fn a_review_check_cut_off_by_a_restart_before_its_row_is_told_until_the_or
   restarted(db).await.unwrap();
   assert_eq!(pass(db, &vars).await.unwrap(), 1);
   scratch
-    .run(r#"UPDATE "jobs" SET "review_turn" = 'question' WHERE "id" = 23"#, vec![])
+    .run(r#"UPDATE "jobs" SET "review_step" = 'question' WHERE "id" = 23"#, vec![])
     .await;
   restarted(db).await.unwrap();
   assert_eq!(pass(db, &vars).await.unwrap(), 0);

@@ -1,7 +1,7 @@
 //! A running job's stage moved to another seat (docs/api.md, 「assignments and jobs」): by the job's id or by its
-//! item, whoever or whatever the supervisor's turn was answering when it asked. The seat is judged as a launch
+//! item, whoever or whatever the supervisor's send was answering when it asked. The seat is judged as a launch
 //! judges one, and what the job kept of its launch is rewritten with the item's labels that name it, so the
-//! stage's next turn goes out on it.
+//! stage's next send goes out on it.
 
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
@@ -251,14 +251,14 @@ async fn moved(
   let seat = seat_moved(ground, id, key, wanted).await?;
   let named = (seat.agent.clone(), seat.model.clone());
 
-  // The stage under way goes on at its new seat now: the turn carrying it is cut at once, its work dropped, and the
+  // The stage under way goes on at its new seat now: the send carrying it is cut at once, its work dropped, and the
   // same stage is handed back from the words it went out with (docs/job-review.md, 「A stage moved to another
   // seat」).
   let under_way = !at_report
     && crate::job_review::stage_key(&pipeline, current, usize::try_from(total).unwrap_or_default())
       == Some(key);
   let asked = under_way
-    && crate::control::work::move_turn(
+    && crate::control::work::move_send(
       ground,
       stops,
       id,
@@ -307,7 +307,7 @@ struct Stage<'a> {
 }
 
 // The seat judged as a launch judges one (docs/role-agents.md, 「Which agent a run takes」), and as the stage's own
-// turn judges it when it goes out: for the job's account and place, the role the stage runs as, and the node the
+// send judges it when it goes out: for the job's account and place, the role the stage runs as, and the node the
 // job's checkout stands on. The agent and the model it is kept as, a model naming no agent.
 async fn judged(
   ground: &Ground,

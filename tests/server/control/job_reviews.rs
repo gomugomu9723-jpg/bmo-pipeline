@@ -1,7 +1,7 @@
-//! A job's review (docs/job-review.md): an answered turn puts the job under review rather than ending it, its
+//! A job's review (docs/job-review.md): an answered send puts the job under review rather than ending it, its
 //! checkout and lease kept; the investigation and the implementation, which name no examiner, running on to the
 //! stage behind them with their reports — the verification given the change's diff beside the implementation's —
-//! and nothing told to the orderer; the orderer's moves refused where they do not fit — no turn, a job not
+//! and nothing told to the orderer; the orderer's moves refused where they do not fit — no send, a job not
 //! under review,
 //! the owner asked before the ceiling; a report examined by its one check and ended on its verdict, a job of one
 //! stage ending once that check passes, a job of several going on to its next stage, even once its close merged
@@ -100,12 +100,12 @@ async fn on_peers(
   (ground, peers, vars)
 }
 
-// The turn the job's row owes and the words it carries, and what it stands held for: a pass that is refused
+// The send the job's row owes and the words it carries, and what it stands held for: a pass that is refused
 // moves none of them.
-async fn owed_turn(scratch: &Scratch, job: i64) -> Value {
+async fn owed_send(scratch: &Scratch, job: i64) -> Value {
   let row = store::one(
     scratch.db(),
-    r#"SELECT "review_turn" AS "t", "turn_words" AS "w", "held_for" AS "h" FROM "jobs" WHERE "id" = $1"#,
+    r#"SELECT "review_step" AS "t", "owed_words" AS "w", "held_for" AS "h" FROM "jobs" WHERE "id" = $1"#,
     vec![job.into()],
   )
   .await
@@ -188,7 +188,7 @@ fn fixed_plan() -> Vec<&'static str> {
 
 // A repository's checkout with one running job on an item in `stages` stages, its assignment running.
 // A job running on `worker`: given no stages, at the implementation stage of the plan every item runs in, which
-// runs on on its turn's word that the step is done; given stages, at the first of them. A test of the verifier's
+// runs on on its send's word that the step is done; given stages, at the first of them. A test of the verifier's
 // ruling or the close names its stage with `running_at`.
 async fn running(scratch: &Scratch, worker: &str, job: i64, item: i64, stages: &[&str]) {
   let fixed = fixed_plan();
@@ -224,7 +224,7 @@ pub(super) async fn running_at(
   scratch
     .run(
       r#"INSERT INTO "jobs" ("id", "item_id", "lease_id", "holder_name", "assignment_id", "worker_name",
-           "state", "started_at", "prompt", "review_stages", "review_stage", "review_turn")
+           "state", "started_at", "prompt", "review_stages", "review_stage", "review_step")
          VALUES ($1, $2, 0, 'harness', $1, $3, 'running', $4, 'work', $5, $6, 'work')"#,
       vec![
         job.into(),
@@ -256,12 +256,12 @@ async fn waits(scratch: &Scratch, job: i64) -> Value {
   .unwrap_or(Value::Null)
 }
 
-// Where the job's row says its review stands: the stage under way, what the review waits on, and the kind of turn
+// Where the job's row says its review stands: the stage under way, what the review waits on, and the kind of send
 // it has going out.
 async fn stands(scratch: &Scratch, job: i64) -> Value {
   store::one(
     scratch.db(),
-    r#"SELECT "review_stage" AS "stage", "review_waits" AS "waits", "review_turn" AS "turn"
+    r#"SELECT "review_stage" AS "stage", "review_waits" AS "waits", "review_step" AS "step"
          FROM "jobs" WHERE "id" = $1"#,
     vec![job.into()],
   )
@@ -271,7 +271,7 @@ async fn stands(scratch: &Scratch, job: i64) -> Value {
     json!({
       "stage": row.try_get::<Option<i64>>("", "stage").unwrap(),
       "waits": row.try_get::<Option<String>>("", "waits").unwrap(),
-      "turn": row.try_get::<Option<String>>("", "turn").unwrap(),
+      "step": row.try_get::<Option<String>>("", "step").unwrap(),
     })
   })
   .unwrap_or(Value::Null)
@@ -301,7 +301,7 @@ async fn review(port: u16, agent: &str, job: i64, action: &str, text: Option<&st
   .await
 }
 
-// The seat of the agent a job's turn was let in on, standing let in as a job's slot request does.
+// The seat of the agent a job's send was let in on, standing let in as a job's slot request does.
 pub(super) async fn seated(scratch: &Scratch, job: i64) {
   scratch
     .run(
@@ -323,7 +323,7 @@ async fn seat_state(scratch: &Scratch, job: i64) -> i64 {
     .await
 }
 
-// Waits until the job stands in `state`, however its turn comes to it.
+// Waits until the job stands in `state`, however its send comes to it.
 async fn until_state(port: u16, job: i64, state: &str) -> Value {
   for _ in 0..200 {
     let member = read(port, job).await;
@@ -339,7 +339,7 @@ async fn until_state(port: u16, job: i64, state: &str) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_answered_turn_puts_the_job_under_review_and_keeps_its_checkout() {
+async fn an_answered_send_puts_the_job_under_review_and_keeps_its_checkout() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = ground(&scratch, home.path());
@@ -356,7 +356,7 @@ async fn an_answered_turn_puts_the_job_under_review_and_keeps_its_checkout() {
   )
   .await;
 
-  // Its agent answers for it until it ends: the seat its turn was let in on stays the job's under review.
+  // Its agent answers for it until it ends: the seat its send was let in on stays the job's under review.
   assert_eq!(seat_state(&scratch, 21).await, 1);
 
   let member = read(port, 21).await;
@@ -480,7 +480,7 @@ async fn one_check_and_one_verdict_settle_a_report_and_the_move_answers_where_th
   assert_eq!(passes.len(), 1, "{passes:?}");
   assert_eq!(passes[0]["labels"]["check"], "promises");
 
-  // The stage went out as a turn, which finds no seat on this ground; it is waited out, so nothing of it still
+  // The stage went out as a send, which finds no seat on this ground; it is waited out, so nothing of it still
   // holds the store when the test's database is dropped.
   until_state(port, 26, "stopped").await;
 }
@@ -498,11 +498,11 @@ async fn a_job_standing_at_a_check_the_policy_holds_not_is_passed_and_goes_on() 
   peers.lock().unwrap().items.insert(70, item(70, "leased", json!({ "roomId": -5 })));
   running(&scratch, "worker-n", 30, 70, &["Investigate", "Implement"]).await;
 
-  // A report of an earlier agency, examined once already and standing at the check that followed that one: no turn
+  // A report of an earlier agency, examined once already and standing at the check that followed that one: no send
   // going out, no owner's question out.
   scratch
     .run(
-      r#"UPDATE "jobs" SET "state" = 'reviewing', "review_turn" = NULL, "review_check" = 'decisions',
+      r#"UPDATE "jobs" SET "state" = 'reviewing', "review_step" = NULL, "review_check" = 'decisions',
            "review_words" = 'The whole of it is done.'
          WHERE "id" = 30"#,
       vec![],
@@ -511,7 +511,7 @@ async fn a_job_standing_at_a_check_the_policy_holds_not_is_passed_and_goes_on() 
 
   agency_jobs::job_review::pass_unheld_checks(ground.clone(), None).await;
 
-  // The stage passed and the next one was handed over as a turn, which finds no seat on this ground and is waited
+  // The stage passed and the next one was handed over as a send, which finds no seat on this ground and is waited
   // out; the check that stands no more owes nothing.
   let member = until_state(port, 30, "stopped").await;
 
@@ -556,7 +556,7 @@ async fn a_rejection_is_counted_and_a_stage_passed_hands_the_next_one_over() {
   let port = front(ground.clone()).await;
   let agent = "staging-chat-agent";
 
-  // Sent back: counted, the round moves on, and the rework goes out as a turn of the job.
+  // Sent back: counted, the round moves on, and the rework goes out as a send of the job.
   running(&scratch, "worker-t", 23, 63, &[]).await;
   agency_jobs::job_review::reported(&ground, 23, "Done, but the docs are for later.", None, true).await;
 
@@ -566,10 +566,10 @@ async fn a_rejection_is_counted_and_a_stage_passed_hands_the_next_one_over() {
   assert_eq!(status, 200, "{member}");
   assert_eq!((&member["review"]["rejections"], &member["review"]["round"]), (&json!(1), &json!(2)));
 
-  // This ground stands no places, so the rework's turn fails as it goes out; that it went out is what is read.
+  // This ground stands no places, so the rework's send fails as it goes out; that it went out is what is read.
   until_state(port, 23, "stopped").await;
 
-  // Two stages: the first stage's one verdict hands the second over as the next turn.
+  // Two stages: the first stage's one verdict hands the second over as the next send.
   running(&scratch, "worker-u", 24, 64, &["Change the screen", "Check it with the design skill"]).await;
   agency_jobs::job_review::reported(&ground, 24, "The screen is changed.", None, true).await;
 
@@ -579,15 +579,15 @@ async fn a_rejection_is_counted_and_a_stage_passed_hands_the_next_one_over() {
   assert_eq!((&member["review"]["stage"], &member["review"]["round"]), (&json!(2), &json!(1)));
   assert_eq!(member["review"]["stages"], 3);
   assert_eq!(read(port, 24).await["review"]["stages"], json!(fixed_plan()));
-  // The second stage goes out as a turn the way the rework did; it is waited out, so no turn of it still holds the
+  // The second stage goes out as a send the way the rework did; it is waited out, so no send of it still holds the
   // store when the test's database is dropped.
   until_state(port, 24, "stopped").await;
 }
 
-// The verification handed over by the orderer's pass — the road an implementation whose turn did not say its step
+// The verification handed over by the orderer's pass — the road an implementation whose send did not say its step
 // is done takes — is given that implementation's report and the diff of the job's branch against its main, and
 // neither the investigation's report nor the item's background or conversation
-// (docs/job-review.md, 「The turns the review asks for」).
+// (docs/job-review.md, 「The sends the review asks for」).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_verification_stage_is_given_the_implementation_report_and_the_diff() {
   let scratch = Scratch::new().await;
@@ -615,7 +615,7 @@ async fn the_verification_stage_is_given_the_implementation_report_and_the_diff(
   assert_eq!(status, 200, "{member}");
   assert_eq!(member["review"]["stage"], json!(3), "the verification stage is handed over: {member}");
 
-  let kept = owed_turn(&scratch, 25).await[1].as_str().unwrap_or_default().to_owned();
+  let kept = owed_send(&scratch, 25).await[1].as_str().unwrap_or_default().to_owned();
 
   assert!(
     kept.contains("The guard is mended."),
@@ -669,7 +669,7 @@ async fn a_review_over_an_unreadable_plan_opens_no_prompt() {
 }
 
 // The investigation is the one stage given the item's background, what was found before filing it and the words it
-// was asked in (docs/job-review.md, 「The turns the review asks for」).
+// was asked in (docs/job-review.md, 「The sends the review asks for」).
 #[tokio::test]
 async fn the_investigation_is_given_the_item_s_background_and_conversation() {
   let scratch = Scratch::new().await;
@@ -961,7 +961,7 @@ fn change_files(ground: &Ground, worker: &str, item: i64) -> std::path::PathBuf 
 // A change whose diffs together pass the line one request to the agent may hold, one of them past the console's
 // bound too, is handed to the verification as a file for each repository: the instruction stays small, names every
 // file with its size, and each file holds its diff from the first changed line to the last
-// (docs/job-review.md, 「The turns the review asks for」).
+// (docs/job-review.md, 「The sends the review asks for」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_past_the_line_s_bound_is_handed_to_the_verification_as_whole_files() {
   let scratch = Scratch::new().await;
@@ -1025,7 +1025,7 @@ async fn a_change_past_the_line_s_bound_is_handed_to_the_verification_as_whole_f
   );
   assert!(!handed.words.contains("+first worker-big"), "no diff stands in the instruction");
 
-  let sent = owed_turn(&scratch, 80).await[1].as_str().unwrap_or_default().to_owned();
+  let sent = owed_send(&scratch, 80).await[1].as_str().unwrap_or_default().to_owned();
 
   assert!(serde_json::to_string(&sent).unwrap().len() < herdr::LINE_CAP_BYTES, "{}", sent.len());
 }
@@ -1101,7 +1101,7 @@ async fn a_branch_no_commit_joins_to_its_main_opens_no_verification() {
 
 // The writing that carries a job on is what lets go of its report's check (docs/job-review.md, 「The checks」):
 // refused, the check stays due and owed as it was, and the next verdict carries the job on. A row left standing
-// under review with no check, no turn, no wait and no question would be told to nobody and passed by nobody.
+// under review with no check, no send, no wait and no question would be told to nobody and passed by nobody.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pass_whose_way_on_the_store_refuses_leaves_the_check_due_and_the_next_one_goes_on() {
   let scratch = Scratch::new().await;
@@ -1156,12 +1156,12 @@ async fn a_pass_whose_way_on_the_store_refuses_leaves_the_check_due_and_the_next
     "nothing of it stands owed"
   );
 
-  // The stage went out as a turn, which finds no seat on this ground; it is waited out.
+  // The stage went out as a send, which finds no seat on this ground; it is waited out.
   until_state(port, 31, "stopped").await;
 }
 
-// The close's turn reads a job's checkouts by the job's own name, never by the seat holding it (docs/job-review.md,
-// 「The close's turn」). On the live system a seat carries several jobs at once and the checkouts lent to one stand
+// The close's send reads a job's checkouts by the job's own name, never by the seat holding it (docs/job-review.md,
+// 「The close's send」). On the live system a seat carries several jobs at once and the checkouts lent to one stand
 // under `job:<id>`, so reading them by the seat's holder would let one job's last pass permit another job's checkout
 // and miss its own loans. The rows stand as they were read live: the own checkout under the seat, running;
 // the loan under `job:<id>`, held; another job of the same seat on its own item, running.
@@ -1308,7 +1308,7 @@ async fn the_owner_s_word_holds_the_review_gives_the_checkout_up_past_its_wait_a
 
   assert_eq!(read(port, 25).await["review"]["question"], Value::Null);
 
-  // Sent back, the job takes its checkout again before its turn goes out.
+  // Sent back, the job takes its checkout again before its send goes out.
   let (status, member) =
     review(port, agent, 25, "reject", Some("The owner says: settle the colour yourself.")).await;
 
@@ -1319,9 +1319,9 @@ async fn the_owner_s_word_holds_the_review_gives_the_checkout_up_past_its_wait_a
   assert_eq!(member["review"]["parked"], false, "{member}");
 }
 
-// A review that stands with no turn running past its park span holds no seat (docs/job-review.md, 「The checks」):
+// A review that stands with no send running past its park span holds no seat (docs/job-review.md, 「The checks」):
 // the minute pass gives its checkout up and parks it, its agent's seat is given back for a job waiting on it, and
-// its next turn takes the checkout again and leaves the parked state.
+// its next send takes the checkout again and leaves the parked state.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_review_waiting_past_its_park_span_gives_its_seat_back_and_takes_its_checkout_again() {
   let scratch = Scratch::new().await;
@@ -1359,7 +1359,7 @@ async fn a_review_waiting_past_its_park_span_gives_its_seat_back_and_takes_its_c
   agency_jobs::control::work::paused_seats_given_back(&ground).await;
   assert_eq!(seat_state(&scratch, 26).await, 0);
 
-  // Its next turn takes the checkout again before it goes out and leaves the parked state.
+  // Its next send takes the checkout again before it goes out and leaves the parked state.
   let (status, member) = review(port, agent, 26, "reject", Some("Do it again.")).await;
 
   assert_eq!(status, 200, "{member}");
@@ -1469,11 +1469,11 @@ async fn an_escalation_made_again_asks_the_owner_once_and_waits_until_a_reply_se
   assert_eq!(peers.lock().unwrap().questions.len(), 2);
 }
 
-// One turn's ask of a job's seat, as the job's turn asks it: under the job's owner, at its checkout, naming the
+// One send's ask of a job's seat, as the job's send asks it: under the job's owner, at its checkout, naming the
 // one agent its item names.
-fn turn_ask(job: i64, turn: i64, agent: &str) -> Asked<'_> {
+fn send_ask(job: i64, send: i64, agent: &str) -> Asked<'_> {
   Asked {
-    request_key: format!("job-{job}-{turn}-1"),
+    request_key: format!("job-{job}-{send}-1"),
     owner: format!("{}{job}", dispatch::JOB_OWNER),
     wanted: Wanted {
       role: "worker",
@@ -1501,18 +1501,18 @@ async fn a_job_under_review_keeps_its_agent_from_a_waiting_job_and_its_next_stag
   // The first job's first stage is let in on the agent its item names.
   running(&scratch, "worker-first", 31, 71, &["Implement", "Verify"]).await;
 
-  let first = let_in_seat(work::job_seat(&ground, 31, &turn_ask(31, 1, agent))).await;
+  let first = let_in_seat(work::job_seat(&ground, 31, &send_ask(31, 1, agent))).await;
 
   assert_eq!(first.seat.as_deref(), Some(agent));
 
   // A second job naming the same agent waits for it.
-  let second = dispatch::enqueue(&ground, &turn_ask(32, 1, agent), dispatch::JOB, async |_, _| Ok(()))
+  let second = dispatch::enqueue(&ground, &send_ask(32, 1, agent), dispatch::JOB, async |_, _| Ok(()))
     .await
     .unwrap();
 
   assert!(dispatch::acquire(&ground, &second).await.unwrap().is_none());
 
-  // The first stage's turn runs, its run seen standing by the line's pass, then ends with its report: the pass
+  // The first stage's send runs, its run seen standing by the line's pass, then ends with its report: the pass
   // reads that run gone, and agency restarts while the job stands under review.
   let mut standing = std::collections::HashSet::new();
 
@@ -1538,7 +1538,7 @@ async fn a_job_under_review_keeps_its_agent_from_a_waiting_job_and_its_next_stag
   );
 
   // The first job's next stage goes out on the seat it holds, asking nothing.
-  let next = let_in_seat(work::job_seat(&ground, 31, &turn_ask(31, 2, agent))).await;
+  let next = let_in_seat(work::job_seat(&ground, 31, &send_ask(31, 2, agent))).await;
 
   assert_eq!(next.token, first.token, "the next stage runs on the seat its first stage held");
   assert_eq!(
@@ -1551,7 +1551,7 @@ async fn a_job_under_review_keeps_its_agent_from_a_waiting_job_and_its_next_stag
   assert!(active(&first.token).await, "the first job holds the agent's seat");
 }
 
-// A stage that names its own agent runs on that agent, and the job's row moves to it before its turn goes out
+// A stage that names its own agent runs on that agent, and the job's row moves to it before its send goes out
 // (docs/repositories.md, 「An agent an item names」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stage_naming_another_agent_moves_the_job_onto_it() {
@@ -1580,7 +1580,7 @@ async fn a_stage_naming_another_agent_moves_the_job_onto_it() {
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_stage" = 2, "review_turn" = 'work', "review_stages" = $1,
+      r#"UPDATE "jobs" SET "review_stage" = 2, "review_step" = 'work', "review_stages" = $1,
            "stage_seats" = $2, "stage_taken" = $3, "item_agent" = 'stage-one', "role" = 'worker',
            "item_provider" = 'registered', "item_model" = 'example-one' WHERE "id" = 51"#,
       vec![
@@ -1597,11 +1597,11 @@ async fn a_stage_naming_another_agent_moves_the_job_onto_it() {
 
   let sessions = StandIn::answering(&[("The stage is done.", "s-1")]);
 
-  work::carry_review_turn(
+  work::carry_review_send(
     ground,
     Some(sessions),
     51,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Do this stage now.".into(),
       resume: None,
       fresh: false,
@@ -1705,7 +1705,7 @@ async fn a_stage_naming_a_model_waits_for_its_supervisor_to_name_its_agent() {
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_stage" = 2, "review_turn" = 'work', "review_stages" = $1,
+      r#"UPDATE "jobs" SET "review_stage" = 2, "review_step" = 'work', "review_stages" = $1,
            "stage_seats" = $2, "item_agent" = 'scout-01', "role" = 'worker',
            "item_provider" = 'deepseek', "item_model" = 'example-one' WHERE "id" = 52"#,
       vec![json!(fixed_plan()).to_string().into(), seats.to_string().into()],
@@ -1713,11 +1713,11 @@ async fn a_stage_naming_a_model_waits_for_its_supervisor_to_name_its_agent() {
     .await;
 
   let sessions = StandIn::holding();
-  let carried = tokio::spawn(work::carry_review_turn(
+  let carried = tokio::spawn(work::carry_review_send(
     ground.clone(),
     Some(sessions),
     52,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Do this stage now.".into(),
       resume: None,
       fresh: false,
@@ -1785,7 +1785,7 @@ async fn a_stage_naming_a_model_no_seat_runs_waits_for_its_supervisor_and_goes_o
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_stage" = 2, "review_turn" = 'work', "review_stages" = $1,
+      r#"UPDATE "jobs" SET "review_stage" = 2, "review_step" = 'work', "review_stages" = $1,
            "stage_seats" = $2, "item_agent" = 'scout-01', "role" = 'scout',
            "item_provider" = 'deepseek', "item_model" = 'example-one' WHERE "id" = 57"#,
       vec![json!(fixed_plan()).to_string().into(), seats.to_string().into()],
@@ -1807,11 +1807,11 @@ async fn a_stage_naming_a_model_no_seat_runs_waits_for_its_supervisor_and_goes_o
   .unwrap();
 
   let sessions = StandIn::answering(&[("The stage is done.", "s-1")]);
-  let carried = tokio::spawn(work::carry_review_turn(
+  let carried = tokio::spawn(work::carry_review_send(
     ground.clone(),
     Some(sessions),
     57,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Do this stage now.".into(),
       resume: None,
       fresh: false,
@@ -1856,13 +1856,13 @@ async fn a_stage_naming_a_model_no_seat_runs_waits_for_its_supervisor_and_goes_o
     "the stage goes out on the agent's own road, not the model no seat runs: {model:?}"
   );
 
-  // The stage's next turn reads the let-go model as a stage naming an agent does: it keeps the road it went out
+  // The stage's next send reads the let-go model as a stage naming an agent does: it keeps the road it went out
   // on.
-  work::carry_review_turn(
+  work::carry_review_send(
     ground,
     Some(StandIn::answering(&[("The stage is done again.", "s-2")])),
     57,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Do this stage again.".into(),
       resume: None,
       fresh: false,
@@ -1878,14 +1878,14 @@ async fn a_stage_naming_a_model_no_seat_runs_waits_for_its_supervisor_and_goes_o
       .try_get::<Option<String>>("", "item_model")
       .unwrap();
 
-  assert_eq!(again, model, "the next turn of the stage keeps the road its first turn went out on");
+  assert_eq!(again, model, "the next send of the stage keeps the road its first send went out on");
 }
 
 // A job whose row keeps a model whose seats of its role are all switched off — one a stage of it was let in on
 // before that seat was switched off — waits for its supervisor to name an agent and then goes out as that agent's
 // road rather than on the model for good (docs/repositories.md, 「A model no seat runs」).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_kept_on_a_model_no_seat_runs_waits_for_its_supervisor_and_goes_out_as_its_role() {
+async fn a_send_kept_on_a_model_no_seat_runs_waits_for_its_supervisor_and_goes_out_as_its_role() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   crate::support::grounds::standalone(&home.path().join("data"));
@@ -1913,7 +1913,7 @@ async fn a_turn_kept_on_a_model_no_seat_runs_waits_for_its_supervisor_and_goes_o
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_stage" = 2, "review_turn" = 'work', "review_stages" = $1,
+      r#"UPDATE "jobs" SET "review_stage" = 2, "review_step" = 'work', "review_stages" = $1,
            "stage_seats" = $2, "item_agent" = NULL, "role" = 'worker',
            "item_provider" = 'registered', "item_model" = 'model-no-seat-runs' WHERE "id" = 58"#,
       vec![json!(fixed_plan()).to_string().into(), seats.to_string().into()],
@@ -1935,11 +1935,11 @@ async fn a_turn_kept_on_a_model_no_seat_runs_waits_for_its_supervisor_and_goes_o
   .unwrap();
 
   let sessions = StandIn::answering(&[("The stage is done.", "s-1")]);
-  let carried = tokio::spawn(work::carry_review_turn(
+  let carried = tokio::spawn(work::carry_review_send(
     ground.clone(),
     Some(sessions),
     58,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Do this stage now.".into(),
       resume: None,
       fresh: false,
@@ -1977,11 +1977,11 @@ async fn a_turn_kept_on_a_model_no_seat_runs_waits_for_its_supervisor_and_goes_o
   assert_eq!(agent.as_deref(), Some(named.as_str()));
   assert!(
     model.as_deref().is_some_and(|model| model != "model-no-seat-runs"),
-    "the turn goes out on the named agent's road, not the model no seat runs: {model:?}"
+    "the send goes out on the named agent's road, not the model no seat runs: {model:?}"
   );
 }
 
-// A job's turn asking for a seat of its role, on the road its turn goes out on; `agent` names the one seat it
+// A job's send asking for a seat of its role, on the road its send goes out on; `agent` names the one seat it
 // asks for alone where it names one (docs/role-agents.md, 「Which agent a run takes」).
 fn stage_ask<'a>(job: i64, agent: Option<&'a str>) -> Asked<'a> {
   Asked {
@@ -2023,7 +2023,7 @@ async fn kept_busy(scratch: &Scratch, token: &str, seat: &str) {
 }
 
 // A stage that names no agent waits for its supervisor to name one rather than taking the first seat of its role
-// standing free at its turn's start, and gives up the seat its row carried from the stage before
+// standing free at its send's start, and gives up the seat its row carried from the stage before
 // (docs/job-review.md, 「Stages」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stage_naming_no_agent_waits_for_its_supervisor_rather_than_taking_a_free_seat_of_its_role() {
@@ -2050,7 +2050,7 @@ async fn a_stage_naming_no_agent_waits_for_its_supervisor_rather_than_taking_a_f
   });
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_stage" = 2, "review_turn" = 'work', "review_stages" = $1,
+      r#"UPDATE "jobs" SET "review_stage" = 2, "review_step" = 'work', "review_stages" = $1,
            "stage_seats" = $2, "item_agent" = $3, "role" = 'worker', "item_provider" = 'deepseek',
            "item_model" = 'deepseek-flash' WHERE "id" = 53"#,
       vec![json!(fixed_plan()).to_string().into(), seats.to_string().into(), busy.clone().into()],
@@ -2058,11 +2058,11 @@ async fn a_stage_naming_no_agent_waits_for_its_supervisor_rather_than_taking_a_f
     .await;
 
   let sessions = StandIn::holding();
-  let carried = tokio::spawn(work::carry_review_turn(
+  let carried = tokio::spawn(work::carry_review_send(
     ground.clone(),
     Some(sessions),
     53,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Do this stage now.".into(),
       resume: None,
       fresh: false,
@@ -2125,7 +2125,7 @@ async fn a_project_job_s_stage_naming_no_agent_waits_for_its_supervisor_in_its_p
   });
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_stage" = 2, "review_turn" = 'work', "review_stages" = $1,
+      r#"UPDATE "jobs" SET "review_stage" = 2, "review_step" = 'work', "review_stages" = $1,
            "stage_seats" = $2, "item_agent" = NULL, "role" = 'worker', "item_provider" = 'deepseek',
            "item_model" = 'deepseek-flash' WHERE "id" = 57"#,
       vec![json!(fixed_plan()).to_string().into(), seats.to_string().into()],
@@ -2133,11 +2133,11 @@ async fn a_project_job_s_stage_naming_no_agent_waits_for_its_supervisor_in_its_p
     .await;
 
   let sessions = StandIn::holding();
-  let carried = tokio::spawn(work::carry_review_turn(
+  let carried = tokio::spawn(work::carry_review_send(
     ground.clone(),
     Some(sessions),
     57,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Do this stage now.".into(),
       resume: None,
       fresh: false,
@@ -2186,7 +2186,7 @@ async fn a_stage_whose_role_has_no_seat_in_its_project_waits_there_until_one_sta
   });
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_stage" = 2, "review_turn" = 'work', "review_stages" = $1,
+      r#"UPDATE "jobs" SET "review_stage" = 2, "review_step" = 'work', "review_stages" = $1,
            "stage_seats" = $2, "item_agent" = NULL, "role" = 'scout' WHERE "id" = 59"#,
       vec![json!(fixed_plan()).to_string().into(), seats.to_string().into()],
     )
@@ -2203,11 +2203,11 @@ async fn a_stage_whose_role_has_no_seat_in_its_project_waits_there_until_one_sta
     .await;
 
   let sessions = StandIn::answering(&[("The stage is done.", "s-1")]);
-  let carried = tokio::spawn(work::carry_review_turn(
+  let carried = tokio::spawn(work::carry_review_send(
     ground.clone(),
     Some(sessions),
     59,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Do this stage now.".into(),
       resume: None,
       fresh: false,
@@ -2392,7 +2392,7 @@ async fn a_stage_that_keeps_the_seat_it_holds_records_it_as_its_own() {
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_stage" = 2, "review_turn" = 'work', "review_stages" = $1,
+      r#"UPDATE "jobs" SET "review_stage" = 2, "review_step" = 'work', "review_stages" = $1,
            "stage_seats" = $2, "item_agent" = 'stage-one', "role" = 'worker',
            "item_provider" = 'registered', "item_model" = 'example-one' WHERE "id" = 53"#,
       vec![json!(fixed_plan()).to_string().into(), seats.to_string().into()],
@@ -2401,11 +2401,11 @@ async fn a_stage_that_keeps_the_seat_it_holds_records_it_as_its_own() {
 
   let sessions = StandIn::answering(&[("The stage is done.", "s-1")]);
 
-  work::carry_review_turn(
+  work::carry_review_send(
     ground,
     Some(sessions),
     53,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Do this stage now.".into(),
       resume: None,
       fresh: false,
@@ -2422,11 +2422,11 @@ async fn a_stage_that_keeps_the_seat_it_holds_records_it_as_its_own() {
   );
 }
 
-// A read of the job answers each stage of the plan, in its order, with the seat its own turn took; the stage
+// A read of the job answers each stage of the plan, in its order, with the seat its own send took; the stage
 // under way, which settled its seat before the job kept them one by one, is answered from the seat its row
 // still holds (docs/job-review.md, 「Stages」, `docs/api.md`, 「assignments and jobs」).
 #[tokio::test(flavor = "multi_thread")]
-async fn the_read_answers_each_stage_with_the_seat_its_own_turn_took() {
+async fn the_read_answers_each_stage_with_the_seat_its_own_send_took() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (ground, _peers, _vars) = ground_on_peers(&scratch, home.path()).await;
@@ -2464,7 +2464,7 @@ async fn the_read_answers_each_stage_with_the_seat_its_own_turn_took() {
         "model": "check-model", "taken": true, "part": null, "partIndex": null, "parts": null
       },
     ]),
-    "each stage answers with the seat its own turn took, and the stage under way with the seat its row holds"
+    "each stage answers with the seat its own send took, and the stage under way with the seat its row holds"
   );
 }
 
@@ -2599,7 +2599,7 @@ async fn interleaved_job(scratch: &Scratch, worker: &str, job: i64, item: i64, s
     .await;
 }
 
-// A plan whose parts take turns with their reviews names, for each stage, the role of the node whose seat its turns
+// A plan whose parts take turns with their reviews names, for each stage, the role of the node whose seat its sends
 // run on and the part its place in the line is, not a part counted from the plan's length
 // (docs/job-review.md, 「Parts」).
 #[tokio::test(flavor = "multi_thread")]
@@ -2634,7 +2634,7 @@ async fn the_read_names_the_seat_and_the_part_of_each_stage_of_an_interleaved_pl
   );
 }
 
-// The stage of a review runs on the seat of the node it examines: its turns take the implementation's seat and
+// The stage of a review runs on the seat of the node it examines: its sends take the implementation's seat and
 // keep it under the review's own number (docs/job-review.md, 「Stages」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_review_stage_settles_the_seat_of_the_node_it_examines() {
@@ -2659,7 +2659,7 @@ async fn a_review_stage_settles_the_seat_of_the_node_it_examines() {
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_turn" = 'work', "stage_seats" = $1, "item_agent" = 'coder-seat',
+      r#"UPDATE "jobs" SET "review_step" = 'work', "stage_seats" = $1, "item_agent" = 'coder-seat',
            "role" = 'worker', "item_provider" = 'registered', "item_model" = 'example-one' WHERE "id" = 58"#,
       vec![seats.to_string().into()],
     )
@@ -2667,11 +2667,11 @@ async fn a_review_stage_settles_the_seat_of_the_node_it_examines() {
 
   let sessions = StandIn::answering(&[("The stage is done.", "s-1")]);
 
-  work::carry_review_turn(
+  work::carry_review_send(
     ground,
     Some(sessions),
     58,
-    agency_jobs::job_review::Turn {
+    agency_jobs::job_review::ReviewSend {
       words: "Review the part.".into(),
       resume: None,
       fresh: false,
@@ -2733,7 +2733,7 @@ async fn running_nodes(scratch: &Scratch, job: i64) -> Vec<(String, i64)> {
 
 // A part's implementation that ends with a review node behind it hands its report to that review: the report
 // stands under the implementation's stage, the job stands at the review's stage with the check due and the
-// supervisor told, and the session the part's turn left is kept for the rework (docs/job-review.md, 「Stages」).
+// supervisor told, and the session the part's send left is kept for the rework (docs/job-review.md, 「Stages」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_report_ending_at_a_review_node_stands_the_job_at_its_check() {
   let scratch = Scratch::new().await;
@@ -2829,7 +2829,7 @@ async fn a_report_that_did_not_say_its_step_done_still_goes_to_the_review_node_w
   );
 }
 
-// A rejection at a review node goes back along its `fail` edge to the implementation of the same part, and the turn
+// A rejection at a review node goes back along its `fail` edge to the implementation of the same part, and the send
 // that carries it works that stage, which the job's row stands at; the count of rejections moves on.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rejection_at_a_review_node_sends_the_part_back_to_its_implementation() {
@@ -2853,9 +2853,9 @@ async fn a_rejection_at_a_review_node_sends_the_part_back_to_its_implementation(
     "{member}"
   );
   assert_eq!(running_nodes(&scratch, 73).await, [("implementation".to_owned(), 1)]);
-  assert_eq!(stands(&scratch, 73).await["turn"], "work");
+  assert_eq!(stands(&scratch, 73).await["step"], "work");
 
-  // This ground stands no places, so the rework's turn fails as it goes out; that it went out is what is read.
+  // This ground stands no places, so the rework's send fails as it goes out; that it went out is what is read.
   until_state(port, 73, "stopped").await;
 }
 
@@ -2972,7 +2972,7 @@ async fn a_question_at_a_review_node_is_carried_and_a_tool_stage_takes_none() {
   let (status, member) = review(port, agent, 77, "ask", Some("Why this road?")).await;
 
   assert_eq!((status, &member["review"]["stage"]), (200, &json!(3)), "{member}");
-  assert_eq!(stands(&scratch, 77).await["turn"], "question");
+  assert_eq!(stands(&scratch, 77).await["step"], "question");
   until_state(port, 77, "stopped").await;
 
   // A tool node's stage: nothing is asked of it.
@@ -2983,7 +2983,7 @@ async fn a_question_at_a_review_node_is_carried_and_a_tool_stage_takes_none() {
   running_at(&scratch, "worker-rv8", 78, 178, &["a", "b", "c", "d", "e"], 2).await;
   scratch
     .run(
-      r#"UPDATE "jobs" SET "state" = 'reviewing', "review_check" = 'promises', "review_turn" = NULL,
+      r#"UPDATE "jobs" SET "state" = 'reviewing', "review_check" = 'promises', "review_step" = NULL,
            "review_nodes" = $2 WHERE "id" = $1"#,
       vec![78.into(), serde_json::to_string(&nodes).unwrap().into()],
     )
@@ -2998,7 +2998,7 @@ async fn a_question_at_a_review_node_is_carried_and_a_tool_stage_takes_none() {
 
 // A check told while the receiver is cut — nothing listening at its address — stays owed with its line whole, and
 // once the receiver stands again and agency starts again the line is told: one line naming the item, the job, the
-// stage, the round and the check, a whisper (docs/job-review.md, 「The checks」).
+// stage, the round and the check (docs/job-review.md, 「The checks」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_check_owed_across_a_cut_receiver_and_a_restart_is_told_as_its_one_line() {
   let scratch = Scratch::new().await;
@@ -3060,7 +3060,6 @@ async fn a_check_owed_across_a_cut_receiver_and_a_restart_is_told_as_its_one_lin
 
   assert_eq!(last["kind"], "job-review:67");
   assert_eq!(last["said"]["order"], "Job#67 review: job 27, stage 2/3, round 1, check promises");
-  assert_eq!(last["whisper"], true, "the verdict is the call alone, so the room is told nothing");
 }
 
 // A pass may carry the report written again for the person it is for: it stands beside the worker's own words in
@@ -3102,7 +3101,7 @@ async fn a_pass_may_carry_the_report_written_again_for_the_person_it_is_for() {
   assert_eq!(of("correction")[0]["labels"]["corrects"], "report");
   assert_eq!(
     of("report")[0]["body"],
-    "Done. The guard refuses it now.\n\n## What was found\n\n- Its turn did not say with `bmo job done` that the \
+    "Done. The guard refuses it now.\n\n## What was found\n\n- Its send did not say with `bmo job done` that the \
      step is done, so the step is not taken as done whole.",
     "the worker's own words stand, with what was found beside them"
   );
@@ -3138,7 +3137,7 @@ async fn a_correction_goes_to_the_job_and_sends_the_work_back_no_further() {
   assert_eq!(status, 200, "{member}");
   assert_eq!((&member["review"]["rejections"], &member["review"]["round"]), (&json!(0), &json!(2)));
 
-  // The sentences go out as a turn of the job. This ground stands no places, so the turn fails as it goes out;
+  // The sentences go out as a send of the job. This ground stands no places, so the send fails as it goes out;
   // that it went out is what is read.
   until_state(port, 42, "stopped").await;
 
@@ -3158,7 +3157,7 @@ async fn a_correction_goes_to_the_job_and_sends_the_work_back_no_further() {
 }
 
 // A job of one stage under agency's own review, its report standing and the question agency asks about it out
-// at `round`, answered with `answer`, its turn having said that the work is done where `said` names the checks owed
+// at `round`, answered with `answer`, its send having said that the work is done where `said` names the checks owed
 // once it is live; agency's own review then makes its move.
 async fn answered_to_agency(
   scratch: &Scratch,
@@ -3175,7 +3174,7 @@ async fn answered_to_agency(
   running_at(scratch, &format!("worker-{job}"), job, item, &fixed_plan(), 2).await;
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_turn" = 'question', "review_check" = 'promises',
+      r#"UPDATE "jobs" SET "review_step" = 'question', "review_check" = 'promises',
            "review_words" = 'The guard is written.', "review_round" = $2
          WHERE "id" = $1"#,
       vec![job.into(), round.into()],
@@ -3221,11 +3220,11 @@ fn last_entry(peers: &Peers, item: i64) -> String {
     .unwrap_or_default()
 }
 
-// An answer whose turn did not say with `bmo job done` that the work is done goes to the orderer, told why above it:
-// no turn goes out and the round stands. Nothing is read off the words, so an answer ending on the old done mark goes
+// An answer whose send did not say with `bmo job done` that the work is done goes to the orderer, told why above it:
+// no send goes out and the round stands. Nothing is read off the words, so an answer ending on the old done mark goes
 // the same road (docs/job-review.md, 「The checks」).
 #[tokio::test(flavor = "multi_thread")]
-async fn an_answer_whose_turn_did_not_say_the_work_is_done_goes_to_the_orderer() {
+async fn an_answer_whose_send_did_not_say_the_work_is_done_goes_to_the_orderer() {
   let why = &policy::job_review::JOB_REVIEW.self_handed_unsaid;
 
   for (job, item_id, answer) in
@@ -3245,7 +3244,7 @@ async fn an_answer_whose_turn_did_not_say_the_work_is_done_goes_to_the_orderer()
     let order = last_order(&peers).expect("the orderer told");
 
     assert!(order.ends_with(&format!("check promises{why}")), "{order}");
-    assert_eq!(owed_turn(&scratch, job).await[0], Value::Null, "no turn goes out");
+    assert_eq!(owed_send(&scratch, job).await[0], Value::Null, "no send goes out");
 
     let round = scratch
       .count(
@@ -3262,10 +3261,10 @@ async fn an_answer_whose_turn_did_not_say_the_work_is_done_goes_to_the_orderer()
   }
 }
 
-// An answer whose turn said the work is done passes it, which ends the job on its report
+// An answer whose send said the work is done passes it, which ends the job on its report
 // (docs/job-review.md, 「The checks」).
 #[tokio::test(flavor = "multi_thread")]
-async fn an_answer_whose_turn_said_the_work_is_done_passes_it() {
+async fn an_answer_whose_send_said_the_work_is_done_passes_it() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (ground, peers, _vars) = ground_on_peers(&scratch, home.path()).await;
@@ -3292,10 +3291,10 @@ async fn an_answer_whose_turn_said_the_work_is_done_passes_it() {
   assert!(checks.is_empty(), "no orderer was told of a check: {checks:?}");
 }
 
-// A report whose turn said the work is done passes with no question asked: agency asks only where the turn did not
+// A report whose send said the work is done passes with no question asked: agency asks only where the send did not
 // say it (docs/job-review.md, 「The checks」).
 #[tokio::test(flavor = "multi_thread")]
-async fn a_report_whose_turn_said_the_work_is_done_passes_with_no_question() {
+async fn a_report_whose_send_said_the_work_is_done_passes_with_no_question() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (ground, peers, _vars) = ground_on_peers(&scratch, home.path()).await;
@@ -3320,7 +3319,7 @@ async fn a_report_whose_turn_said_the_work_is_done_passes_with_no_question() {
   assert!(!kinds.contains(&"question"), "{kinds:?}");
 }
 
-// A turn that said the work is done and named checks owed once it is live goes to the orderer, whose line names the
+// A send that said the work is done and named checks owed once it is live goes to the orderer, whose line names the
 // checks owed once it is live (docs/job-review.md, 「The checks」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_word_naming_checks_owed_once_live_goes_to_the_orderer_with_them() {
@@ -3336,10 +3335,10 @@ async fn a_word_naming_checks_owed_once_live_goes_to_the_orderer_with_them() {
 
   assert!(order.starts_with("Job#85 review: job 45, "), "{order}");
   assert!(
-    order.ends_with(&format!(", its turn named checks owed once it is live: {check}")),
+    order.ends_with(&format!(", its send named checks owed once it is live: {check}")),
     "{order}"
   );
-  assert_eq!(owed_turn(&scratch, 45).await[0], Value::Null, "no turn goes out");
+  assert_eq!(owed_send(&scratch, 45).await[0], Value::Null, "no send goes out");
 }
 
 // A word that the work is done stands only over the commits it was said on: a checkout that moved after it leaves it
@@ -3363,7 +3362,7 @@ async fn a_word_left_behind_by_a_checkout_that_moved_does_not_stand() {
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_turn" = 'question', "review_check" = 'promises',
+      r#"UPDATE "jobs" SET "review_step" = 'question', "review_check" = 'promises',
            "review_words" = 'The guard is written.' WHERE "id" = 46"#,
       vec![],
     )
@@ -3379,11 +3378,11 @@ async fn a_word_left_behind_by_a_checkout_that_moved_does_not_stand() {
   let why = &policy::job_review::JOB_REVIEW.self_handed_moved;
 
   assert!(order.ends_with(why.as_str()), "{order}");
-  assert_eq!(owed_turn(&scratch, 46).await[0], Value::Null, "no turn goes out");
+  assert_eq!(owed_send(&scratch, 46).await[0], Value::Null, "no send goes out");
 }
 
 // `POST /work-done` keeps a running job's word that its work is done, named by its run, with where its checkout
-// stands and the checks it names, for the turn's end to take; it refuses a word it cannot keep
+// stands and the checks it names, for the send's end to take; it refuses a word it cannot keep
 // (docs/api.md, 「assignments and jobs」).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_route_keeps_a_running_job_s_word_and_refuses_what_it_cannot_keep() {
@@ -3445,11 +3444,11 @@ async fn the_route_keeps_a_running_job_s_word_and_refuses_what_it_cannot_keep() 
   );
 }
 
-// The close's turn says that its close merged naming no check: the checks owed once the change is live were named as
+// The close's send says that its close merged naming no check: the checks owed once the change is live were named as
 // the work ended, so a check the close names is refused rather than handed to the orderer a second time
 // (docs/job-review.md, 「The worker's word that the work is done」).
 #[tokio::test]
-async fn the_close_s_turn_says_it_merged_and_names_no_check() {
+async fn the_close_s_send_says_it_merged_and_names_no_check() {
   let review = &policy::job_review::JOB_REVIEW;
   let words = agency_jobs::job_review::close_words("web at 0a8e69ab539a");
 
@@ -3463,7 +3462,7 @@ async fn the_close_s_turn_says_it_merged_and_names_no_check() {
 
   running(&scratch, "worker-49", 49, 89, &[]).await;
   scratch
-    .run(r#"UPDATE "jobs" SET "review_turn" = 'close' WHERE "id" = 49"#, vec![])
+    .run(r#"UPDATE "jobs" SET "review_step" = 'close' WHERE "id" = 49"#, vec![])
     .await;
 
   let refused = agency_jobs::job_review::say_done(
@@ -3475,7 +3474,7 @@ async fn the_close_s_turn_says_it_merged_and_names_no_check() {
     None,
   )
   .await
-  .expect_err("a check named in the close's turn is refused");
+  .expect_err("a check named in the close's send is refused");
 
   assert_eq!(refused.code.as_deref(), Some("close-names-no-check"), "{}", refused.error);
   said_done(&ground, 49, &[]).await;
@@ -3523,7 +3522,7 @@ async fn a_report_written_again_belongs_to_a_pass_and_to_no_other_action() {
 }
 
 #[tokio::test]
-async fn a_cut_between_a_stage_and_its_turn_leaves_the_job_where_it_stood() {
+async fn a_cut_between_a_stage_and_its_send_leaves_the_job_where_it_stood() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (ground, peers, _) = ground_on_peers(&scratch, home.path()).await;
@@ -3543,13 +3542,13 @@ async fn a_cut_between_a_stage_and_its_turn_leaves_the_job_where_it_stood() {
   running(&scratch, "worker-a", 35, 75, &["Investigate", "Implement"]).await;
   agency_jobs::job_review::reported(&ground, 35, "Investigated.", None, true).await;
 
-  // The store refuses the one writing that hands the next stage over with its turn: the stage, the plan, the
-  // round, the wait and the check let go and the turn going out stand or fall together (docs/job-review.md,
+  // The store refuses the one writing that hands the next stage over with its send: the stage, the plan, the
+  // round, the wait and the check let go and the send going out stand or fall together (docs/job-review.md,
   // 「The checks」).
   scratch
     .run(
       r#"ALTER TABLE "jobs" ADD CONSTRAINT refuse_carry CHECK
-           (NOT ("review_stage" = 2 AND "turn_words" <> ''))"#,
+           (NOT ("review_stage" = 2 AND "owed_words" <> ''))"#,
       vec![],
     )
     .await;
@@ -3570,7 +3569,7 @@ async fn a_cut_between_a_stage_and_its_turn_leaves_the_job_where_it_stood() {
   );
   assert_eq!(owed(scratch.db(), "job-review:75").await.unwrap().len(), 1, "the orderer is told again");
 
-  // The store takes it: the next verdict carries the stage, the plan and the turn out together.
+  // The store takes it: the next verdict carries the stage, the plan and the send out together.
   scratch.run(r#"ALTER TABLE "jobs" DROP CONSTRAINT refuse_carry"#, vec![]).await;
 
   let (status, member) = review(port, agent, 35, "pass", None).await;
@@ -3586,12 +3585,12 @@ async fn a_cut_between_a_stage_and_its_turn_leaves_the_job_where_it_stood() {
   until_state(port, 35, "stopped").await;
 }
 
-// The round a sending back moves on goes out with its rework's turn in one writing (docs/job-review.md,
+// The round a sending back moves on goes out with its rework's send in one writing (docs/job-review.md,
 // 「The checks」): the store refusing that writing leaves the count of times the work went back, the round and the
 // stage where they stood, the report still owed its verdict and the orderer told the check again. The making again
 // carries all of them out together.
 #[tokio::test]
-async fn a_cut_between_a_sending_back_and_its_turn_leaves_the_count_and_the_round_unmoved() {
+async fn a_cut_between_a_sending_back_and_its_send_leaves_the_count_and_the_round_unmoved() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (ground, peers, _vars) = ground_on_peers(&scratch, home.path()).await;
@@ -3602,11 +3601,11 @@ async fn a_cut_between_a_sending_back_and_its_turn_leaves_the_count_and_the_roun
   running(&scratch, "worker-y", 47, 87, &["Investigate", "Implement"]).await;
   agency_jobs::job_review::reported(&ground, 47, "Investigated, but on no ground.", None, true).await;
 
-  // The store refuses the writing that carries the round, the count and the stage out with the rework's turn.
+  // The store refuses the writing that carries the round, the count and the stage out with the rework's send.
   scratch
     .run(
       r#"ALTER TABLE "jobs" ADD CONSTRAINT refuse_sending CHECK
-           (NOT ("review_round" = 2 AND "turn_words" <> ''))"#,
+           (NOT ("review_round" = 2 AND "owed_words" <> ''))"#,
       vec![],
     )
     .await;
@@ -3622,10 +3621,10 @@ async fn a_cut_between_a_sending_back_and_its_turn_leaves_the_count_and_the_roun
     (&json!(1), &json!(0), &json!("promises")),
     "the round, the count and the check stand where they did: {stood}"
   );
-  assert_eq!(stands(&scratch, 47).await["turn"], Value::Null, "no rework went out");
+  assert_eq!(stands(&scratch, 47).await["step"], Value::Null, "no rework went out");
   assert_eq!(owed(scratch.db(), "job-review:87").await.unwrap().len(), 1, "the orderer is told again");
 
-  // The store takes it: the rework's turn goes out with the round it moved on and the sending back counted.
+  // The store takes it: the rework's send goes out with the round it moved on and the sending back counted.
   scratch.run(r#"ALTER TABLE "jobs" DROP CONSTRAINT refuse_sending"#, vec![]).await;
 
   let (status, member) =
@@ -3637,16 +3636,16 @@ async fn a_cut_between_a_sending_back_and_its_turn_leaves_the_count_and_the_roun
     (&json!(2), &json!(1), &Value::Null),
     "{member}"
   );
-  assert_eq!(stands(&scratch, 47).await["turn"], json!("work"), "the rework's turn stands with them");
+  assert_eq!(stands(&scratch, 47).await["step"], json!("work"), "the rework's send stands with them");
 
   until_state(port, 47, "stopped").await;
 }
 
-// A correction moves the round on and counts no sending back, and the round goes out with its turn in the one
+// A correction moves the round on and counts no sending back, and the round goes out with its send in the one
 // writing too: refused, the round stands where it did with its check still due, and the same verdict made again
 // hands the sentences over (docs/job-review.md, 「The checks」).
 #[tokio::test]
-async fn a_cut_between_a_correction_and_its_turn_leaves_the_round_unmoved() {
+async fn a_cut_between_a_correction_and_its_send_leaves_the_round_unmoved() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (ground, peers, _vars) = ground_on_peers(&scratch, home.path()).await;
@@ -3663,7 +3662,7 @@ async fn a_cut_between_a_correction_and_its_turn_leaves_the_round_unmoved() {
   scratch
     .run(
       r#"ALTER TABLE "jobs" ADD CONSTRAINT refuse_correcting CHECK
-           (NOT ("review_round" = 2 AND "turn_words" <> ''))"#,
+           (NOT ("review_round" = 2 AND "owed_words" <> ''))"#,
       vec![],
     )
     .await;
@@ -3676,9 +3675,9 @@ async fn a_cut_between_a_correction_and_its_turn_leaves_the_round_unmoved() {
   assert_eq!(
     (&stood["review"]["round"], &stood["review"]["rejections"], &stood["review"]["check"]),
     (&json!(1), &json!(0), &json!("promises")),
-    "the round did not move without the turn that carries the sentences: {stood}"
+    "the round did not move without the send that carries the sentences: {stood}"
   );
-  assert_eq!(stands(&scratch, 48).await["turn"], Value::Null, "no turn went out");
+  assert_eq!(stands(&scratch, 48).await["step"], Value::Null, "no send went out");
 
   scratch.run(r#"ALTER TABLE "jobs" DROP CONSTRAINT refuse_correcting"#, vec![]).await;
 
@@ -3691,7 +3690,7 @@ async fn a_cut_between_a_correction_and_its_turn_leaves_the_round_unmoved() {
     "{member}"
   );
   assert_eq!(
-    stands(&scratch, 48).await["turn"],
+    stands(&scratch, 48).await["step"],
     json!("work"),
     "the sentences went out with the round"
   );
@@ -3699,7 +3698,7 @@ async fn a_cut_between_a_correction_and_its_turn_leaves_the_round_unmoved() {
   until_state(port, 48, "stopped").await;
 }
 
-// A question's turn is the one verdict that leaves the check due standing: the same report is examined again once
+// A question's send is the one verdict that leaves the check due standing: the same report is examined again once
 // its answer comes back, and nothing else of the review's position moves with it (docs/job-review.md,
 // 「The checks」).
 #[tokio::test]
@@ -3714,7 +3713,7 @@ async fn a_question_goes_out_with_its_check_still_due_and_no_round_moved() {
   running(&scratch, "worker-j", 49, 89, &[]).await;
   agency_jobs::job_review::reported(&ground, 49, "Done, on the road the brief names.", None, true).await;
 
-  let (status, member) = review(port, agent, 49, "ask", Some("Which road answered the turn?")).await;
+  let (status, member) = review(port, agent, 49, "ask", Some("Which road answered the send?")).await;
 
   assert_eq!(status, 200, "{member}");
   assert_eq!(
@@ -3724,8 +3723,8 @@ async fn a_question_goes_out_with_its_check_still_due_and_no_round_moved() {
   );
   assert_eq!(
     stands(&scratch, 49).await,
-    json!({ "stage": 2, "waits": null, "turn": "question" }),
-    "the question's turn goes out with the round and the stage standing where they were"
+    json!({ "stage": 2, "waits": null, "step": "question" }),
+    "the question's send goes out with the round and the stage standing where they were"
   );
 
   until_state(port, 49, "stopped").await;
@@ -3822,7 +3821,7 @@ pub(super) async fn checkout_of(
   base
 }
 
-// The job's turn says that its work is done, as `bmo job done` says it, naming `live_checks`.
+// The job's send says that its work is done, as `bmo job done` says it, naming `live_checks`.
 async fn said_done(ground: &Arc<Ground>, job: i64, live_checks: &[&str]) {
   said_done_in(ground, job, live_checks, &[]).await;
 }
@@ -3841,7 +3840,7 @@ async fn said_done_in(ground: &Arc<Ground>, job: i64, live_checks: &[&str], part
   .expect("the word that the work is done is kept");
 }
 
-// A stage whose work is not examined runs on once its turn said it is done: its report stands on the item's review
+// A stage whose work is not examined runs on once its send said it is done: its report stands on the item's review
 // with no verdict beside it, its task is done, and the next stage goes out in a fresh session carrying that report
 // and nothing else of the stage before, with nothing told to the orderer (docs/job-review.md, 「A stage that is not
 // examined runs on」).
@@ -3893,16 +3892,16 @@ async fn a_step_that_is_not_examined_runs_the_next_stage_out_with_no_word_to_the
     "the next stage stands under way with nothing owed on it: {stood}",
   );
   assert_eq!(waits(&scratch, 61).await, Value::Null, "no wait is written where a stage ran on");
-  assert_eq!(owed_turn(&scratch, 61).await[0], json!("work"), "the turn that went out is a work turn");
+  assert_eq!(owed_send(&scratch, 61).await[0], json!("work"), "the send that went out is a work send");
   assert_eq!(
     stood["report"],
     json!("The guard is cut to size."),
-    "the report of the turn that ended stands in the job's own words: {stood}"
+    "the report of the send that ended stands in the job's own words: {stood}"
   );
 
-  let kept = owed_turn(&scratch, 61).await[1].as_str().unwrap_or_default().to_owned();
+  let kept = owed_send(&scratch, 61).await[1].as_str().unwrap_or_default().to_owned();
 
-  assert!(kept.contains("stage 2 of 3"), "the next stage's words are what its turn keeps: {kept}");
+  assert!(kept.contains("stage 2 of 3"), "the next stage's words are what its send keeps: {kept}");
   assert!(
     kept.contains("The guard is cut to size."),
     "the stage that ran on is handed its report: {kept}"
@@ -3930,9 +3929,9 @@ async fn a_step_that_is_not_examined_runs_the_next_stage_out_with_no_word_to_the
   assert!(held.instructed().is_empty(), "nothing was told to the orderer: {:?}", held.instructed());
 }
 
-// The implementation is not examined either: its turn saying with `bmo job done` that the step is done hands the
+// The implementation is not examined either: its send saying with `bmo job done` that the step is done hands the
 // verification over with its report and the diff of the job's branch against its main, asked to rule on the change,
-// with no check due and nothing told to the orderer (docs/job-review.md, 「Stages」 and 「The turns the review asks
+// with no check due and nothing told to the orderer (docs/job-review.md, 「Stages」 and 「The sends the review asks
 // for」).
 #[tokio::test]
 async fn the_implementation_runs_on_to_the_verification_with_its_report_and_the_diff() {
@@ -3992,7 +3991,7 @@ async fn the_implementation_runs_on_to_the_verification_with_its_report_and_the_
     "the stage ran on with nothing owed on it: {stood}"
   );
   assert_eq!(waits(&scratch, 62).await, Value::Null, "no wait is written where a stage ran on");
-  assert_eq!(owed_turn(&scratch, 62).await[0], json!("work"), "the turn that went out is a work turn");
+  assert_eq!(owed_send(&scratch, 62).await[0], json!("work"), "the send that went out is a work send");
 
   let held = peers.lock().unwrap();
   let kinds: Vec<&str> = held.reviews[&102].iter().filter_map(|one| one["kind"].as_str()).collect();
@@ -4025,10 +4024,10 @@ async fn a_job_taken_up_at_the_implementation_is_asked_for_no_parts() {
   assert!(!opening.contains(review.done_ask.trim()), "no supervisor reads its report: {opening}");
 }
 
-// Where the turn did not say the step is done the orderer is told at once, with what was found, and the report keeps
+// Where the send did not say the step is done the orderer is told at once, with what was found, and the report keeps
 // the worker's own words; a report ending on the old run-on mark says nothing of it.
 #[tokio::test]
-async fn a_step_whose_turn_did_not_say_it_is_done_is_told_with_what_was_found() {
+async fn a_step_whose_send_did_not_say_it_is_done_is_told_with_what_was_found() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (ground, peers, _vars) = ground_on_peers(&scratch, home.path()).await;
@@ -4046,7 +4045,7 @@ async fn a_step_whose_turn_did_not_say_it_is_done_is_told_with_what_was_found() 
   )
   .await;
 
-  assert!(handed.is_none(), "a turn that did not say it is done hands nothing over");
+  assert!(handed.is_none(), "a send that did not say it is done hands nothing over");
 
   let stood = read(port, 63).await;
   assert_eq!(stood["state"], json!("reviewing"), "{stood}");
@@ -4075,7 +4074,7 @@ async fn a_step_whose_turn_did_not_say_it_is_done_is_told_with_what_was_found() 
   assert!(text.contains("## What was found"), "the finding goes with the report: {text}");
   assert!(
     text.contains(&policy::job_review::JOB_REVIEW.run_on_unsaid),
-    "it says the turn did not say the step is done: {text}"
+    "it says the send did not say the step is done: {text}"
   );
 }
 
@@ -4119,7 +4118,7 @@ async fn a_step_running_on_over_files_no_commit_took_is_told_with_what_was_found
 
 // Work left outside a commit never ends a job: its report is told with the files, and the orderer's pass over the
 // last stage sends the work back as agency's own rejection naming them, with no pass entered
-// (docs/job-review.md, 「The close's turn」).
+// (docs/job-review.md, 「The close's send」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pass_over_files_no_commit_took_sends_the_work_back_naming_them() {
   let scratch = Scratch::new().await;
@@ -4131,10 +4130,10 @@ async fn a_pass_over_files_no_commit_took_sends_the_work_back_naming_them() {
   checkout_of(&scratch, home.path(), "worker-l", true, true).await;
   agency_jobs::job_review::reported(&ground, 65, "The guard is mended.", None, true).await;
 
-  let turn = owed_turn(&scratch, 65).await;
-  let words = turn[1].as_str().unwrap_or_default();
+  let send = owed_send(&scratch, 65).await;
+  let words = send[1].as_str().unwrap_or_default();
 
-  assert_eq!(turn[0], "work", "{turn}");
+  assert_eq!(send[0], "work", "{send}");
   assert!(words.contains("holds files no commit took"), "{words}");
   assert!(words.contains("its guard note.txt"), "{words}");
   assert_eq!(
@@ -4175,10 +4174,10 @@ async fn a_pass_over_files_a_support_checkout_left_open_sends_the_work_back() {
   repository(scratch.db(), "worker-s", &base, &[]).await;
   agency_jobs::job_review::reported(&ground, 68, "The guard is mended.", None, true).await;
 
-  let turn = owed_turn(&scratch, 68).await;
+  let send = owed_send(&scratch, 68).await;
 
-  assert_eq!(turn[0], "work", "{turn}");
-  assert!(turn[1].as_str().unwrap_or_default().contains("its guard note.txt"), "{turn}");
+  assert_eq!(send[0], "work", "{send}");
+  assert!(send[1].as_str().unwrap_or_default().contains("its guard note.txt"), "{send}");
 
   let _ = support;
 }
@@ -4205,9 +4204,9 @@ async fn a_pass_over_a_checkout_that_cannot_be_read_sends_the_work_back() {
     .await;
   agency_jobs::job_review::reported(&ground, 69, "The guard is mended.", None, true).await;
 
-  let turn = owed_turn(&scratch, 69).await;
+  let send = owed_send(&scratch, 69).await;
 
-  assert!(turn[1].as_str().unwrap_or_default().contains("could not be read"), "{turn}");
+  assert!(send[1].as_str().unwrap_or_default().contains("could not be read"), "{send}");
 }
 
 // A folder no git checkout stands in, such as a host worker's empty folder, holds nothing a commit could take: a pass
@@ -4239,7 +4238,7 @@ async fn a_pass_over_a_folder_no_git_checkout_stands_in_is_not_sent_back() {
   assert_eq!(read(port, 70).await["review"]["stage"], Value::Null);
 }
 
-// Agency's own review goes the same road: an answer whose turn said the work is done, over files no commit took
+// Agency's own review goes the same road: an answer whose send said the work is done, over files no commit took
 // after it, sends the work back rather than ending the job.
 #[tokio::test(flavor = "multi_thread")]
 async fn agency_s_own_pass_over_files_no_commit_took_sends_the_work_back() {
@@ -4257,10 +4256,10 @@ async fn agency_s_own_pass_over_files_no_commit_took_sends_the_work_back() {
 
   agency_jobs::job_review::reported(&ground, 66, "Nothing is left.", None, true).await;
 
-  let turn = owed_turn(&scratch, 66).await;
+  let send = owed_send(&scratch, 66).await;
 
-  assert_eq!(turn[0], "work", "{turn}");
-  assert!(turn[1].as_str().unwrap_or_default().contains("its guard note.txt"), "{turn}");
+  assert_eq!(send[0], "work", "{send}");
+  assert!(send[1].as_str().unwrap_or_default().contains("its guard note.txt"), "{send}");
   assert_eq!(
     scratch.count(r#"SELECT "rejections" FROM "jobs" WHERE "id" = 66"#, vec![]).await,
     1,
@@ -4268,7 +4267,7 @@ async fn agency_s_own_pass_over_files_no_commit_took_sends_the_work_back() {
   );
 }
 
-// Where no places stand to carry the next stage's turn on, the report waits for its examination rather than
+// Where no places stand to carry the next stage's send on, the report waits for its examination rather than
 // standing handed to nobody (docs/job-review.md, 「A stage that is not examined runs on」).
 #[tokio::test]
 async fn a_step_running_on_without_places_to_carry_its_next_stage_is_told_instead() {
@@ -4283,7 +4282,7 @@ async fn a_step_running_on_without_places_to_carry_its_next_stage_is_told_instea
 
   let handed = agency_jobs::job_review::reported(&ground, 66, "Cut to size.", None, false).await;
 
-  assert!(handed.is_none(), "no turn went out");
+  assert!(handed.is_none(), "no send went out");
 
   let stood = read(port, 66).await;
   assert_eq!(
@@ -4299,8 +4298,8 @@ async fn a_step_running_on_without_places_to_carry_its_next_stage_is_told_instea
   assert!(text.contains("no places of its own"), "{text}");
 }
 
-// A job stopped between its turn's end and the run-on's writing is handed nothing: no task moves, no report of a
-// run-on stands on the record, and no turn goes out (docs/job-review.md, 「A stage that is not examined runs on」).
+// A job stopped between its send's end and the run-on's writing is handed nothing: no task moves, no report of a
+// run-on stands on the record, and no send goes out (docs/job-review.md, 「A stage that is not examined runs on」).
 #[tokio::test]
 async fn a_job_stopped_while_its_stage_ran_on_is_handed_no_next_stage() {
   let scratch = Scratch::new().await;
@@ -4315,7 +4314,7 @@ async fn a_job_stopped_while_its_stage_ran_on_is_handed_no_next_stage() {
 
   let handed = agency_jobs::job_review::reported(&ground, 67, "Cut to size.", None, true).await;
 
-  assert!(handed.is_none(), "a job stopped meanwhile is handed no turn");
+  assert!(handed.is_none(), "a job stopped meanwhile is handed no send");
 
   let stood = read(port, 67).await;
   assert_eq!(
@@ -4337,9 +4336,9 @@ async fn a_job_stopped_while_its_stage_ran_on_is_handed_no_next_stage() {
   );
 }
 
-// What a turn that ran on cost stands on the job, as it does for a report that came due for examination.
+// What a send that ran on cost stands on the job, as it does for a report that came due for examination.
 #[tokio::test]
-async fn a_stage_that_ran_on_keeps_what_its_turn_cost() {
+async fn a_stage_that_ran_on_keeps_what_its_send_cost() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let (ground, peers, _vars) = ground_on_peers(&scratch, home.path()).await;
@@ -4375,7 +4374,7 @@ async fn a_stage_that_ran_on_keeps_what_its_turn_cost() {
   })
   .unwrap_or(Value::Null);
 
-  assert_eq!(kept["tokens"], json!(150), "the turn's tokens stand: {kept}");
+  assert_eq!(kept["tokens"], json!(150), "the send's tokens stand: {kept}");
   assert_eq!(kept["cost"], json!(4000), "and so does what it cost: {kept}");
 }
 
@@ -4390,8 +4389,8 @@ fn no_text_of_the_review_repeats_the_head_it_opens_with() {
       .unwrap();
   let texts: Vec<&str> = said.lines().filter(|line| line.contains(" = \"")).collect();
   const ONCE: &[&str] = &[
-    "turn_head",
-    "turn_head_untitled",
+    "job_head",
+    "job_head_untitled",
     "stage_one",
     "stage_of",
     "stage_final",
@@ -4434,25 +4433,25 @@ fn the_head_names_the_item_and_where_the_work_stands() {
   ];
 
   let head = policy::fill_marks(
-    &policy::job_review::JOB_REVIEW.turn_head,
+    &policy::job_review::JOB_REVIEW.job_head,
     &fills.iter().map(|(name, value)| (*name, *value)).collect::<Vec<_>>(),
   );
 
   assert_eq!(head, "Job#4541 (The road reads nothing again.), stage 3 of 11 (Verify the guard).");
 
   let stands = policy::fill_marks(
-    &policy::job_review::JOB_REVIEW.turn_head_untitled,
+    &policy::job_review::JOB_REVIEW.job_head_untitled,
     &[("item", "4541"), ("stage", &policy::job_review::JOB_REVIEW.stage_one)],
   );
 
   assert_eq!(stands, "Job#4541, its one stage.");
 }
 
-// The owner's own pass from the console (docs/job-review.md, 「The owner's pass」): it carries no turn of his, it
+// The owner's own pass from the console (docs/job-review.md, 「The owner's pass」): it carries no send of his, it
 // passes the stage due as the orderer would and ends a job at its last stage, and a job no longer under review takes
 // none.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_owner_s_pass_from_the_console_ends_a_job_at_its_last_stage_with_no_turn() {
+async fn the_owner_s_pass_from_the_console_ends_a_job_at_its_last_stage_with_no_send() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = ground(&scratch, home.path());
@@ -4462,7 +4461,7 @@ async fn the_owner_s_pass_from_the_console_ends_a_job_at_its_last_stage_with_no_
   // A report standing under the orderer's check at the plan's last stage, as the close is reached.
   scratch
     .run(
-      r#"UPDATE "jobs" SET "state" = 'reviewing', "review_turn" = NULL, "review_check" = 'promises',
+      r#"UPDATE "jobs" SET "state" = 'reviewing', "review_step" = NULL, "review_check" = 'promises',
            "review_words" = 'The branch is ready.', "report" = 'The branch is ready.' WHERE "id" = 31"#,
       vec![],
     )
@@ -4584,7 +4583,7 @@ async fn the_verifier_passes_the_change_and_the_close_is_owed() {
 
   assert_eq!(
     stands(&scratch, 80).await,
-    json!({ "stage": null, "waits": "close", "turn": null }),
+    json!({ "stage": null, "waits": "close", "step": null }),
     "the verifier passed, so the close is owed and no rework went back"
   );
 
@@ -4593,9 +4592,9 @@ async fn the_verifier_passes_the_change_and_the_close_is_owed() {
   assert_eq!(entries.last().unwrap()["kind"], "report", "{entries:?}");
 }
 
-// A verifier's pass over a checkout holding nothing its main does not leaves nothing to merge, so no close turn can
+// A verifier's pass over a checkout holding nothing its main does not leaves nothing to merge, so no close send can
 // bring a report: the verifier's own is the final report, told to the orderer as the close's would be, and the job
-// ends with the orderer's pass, giving its seat back (docs/job-review.md, 「The close's turn」).
+// ends with the orderer's pass, giving its seat back (docs/job-review.md, 「The close's send」).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_verifier_s_report_is_the_final_one_where_there_is_nothing_to_merge() {
   let scratch = Scratch::new().await;
@@ -4628,7 +4627,7 @@ async fn the_verifier_s_report_is_the_final_one_where_there_is_nothing_to_merge(
   );
 
   // Nothing is left for the close's pass to wait on, so the pass that reads the waiting reviews ends nothing.
-  agency_jobs::job_review::owed_turns(ground.clone(), None).await;
+  agency_jobs::job_review::owed_sends(ground.clone(), None).await;
   assert_eq!(read(port, 83).await["state"], "reviewing");
 
   let (status, ended) = call(port, reqwest::Method::POST, "/jobs/83/owner-pass", None).await;
@@ -4672,7 +4671,7 @@ async fn the_checks_a_running_stage_named_ride_the_final_report_where_nothing_is
   assert_eq!(
     order,
     format!(
-      "Job#141 review: job 95, stage final, round 1, check promises, its turn named checks owed once it is live: {check}"
+      "Job#141 review: job 95, stage final, round 1, check promises, its send named checks owed once it is live: {check}"
     )
   );
   assert_eq!(
@@ -4713,7 +4712,7 @@ async fn agency_s_own_review_hands_the_final_report_the_work_named_checks_for_to
   agency_jobs::job_review::reported(&ground, 94, "The change passes every check.", None, true).await;
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_turn" = 'close', "state" = 'running' WHERE "id" = 94"#,
+      r#"UPDATE "jobs" SET "review_step" = 'close', "state" = 'running' WHERE "id" = 94"#,
       vec![],
     )
     .await;
@@ -4726,7 +4725,7 @@ async fn agency_s_own_review_hands_the_final_report_the_work_named_checks_for_to
   assert_eq!(
     order,
     format!(
-      "Job#140 review: job 94, stage final, round 1, check promises, its turn named checks owed once it is live: {check}"
+      "Job#140 review: job 94, stage final, round 1, check promises, its send named checks owed once it is live: {check}"
     )
   );
   assert_eq!(
@@ -4751,7 +4750,7 @@ async fn agency_s_own_review_hands_the_final_report_the_work_named_checks_for_to
   assert_eq!(
     order,
     format!(
-      "Job#142 review: job 96, stage final, round 1, check promises, its turn named checks owed once it is live: {check}"
+      "Job#142 review: job 96, stage final, round 1, check promises, its send named checks owed once it is live: {check}"
     )
   );
   assert_eq!(
@@ -4777,9 +4776,9 @@ async fn agency_s_own_review_hands_the_final_report_the_work_named_checks_for_to
   );
 }
 
-// The job's checkout stands busy under another assignment, so a turn its review hands over never goes out to fail
+// The job's checkout stands busy under another assignment, so a send its review hands over never goes out to fail
 // on a ground with no places: it stands as handed, with the permission it was handed under.
-async fn turns_held(scratch: &Scratch, job: i64, worker: &str) {
+async fn sends_held(scratch: &Scratch, job: i64, worker: &str) {
   scratch
     .run(r#"UPDATE "jobs" SET "review_parked" = true WHERE "id" = $1"#, vec![job.into()])
     .await;
@@ -4793,9 +4792,9 @@ async fn turns_held(scratch: &Scratch, job: i64, worker: &str) {
     .await;
 }
 
-// A close the merge refused leaves its turn's word unsaid and the work goes back. The rework's pass comes after the
+// A close the merge refused leaves its send's word unsaid and the work goes back. The rework's pass comes after the
 // verifier's, when no stage is kept, and hands the close again over the new commit rather than ending the job
-// (docs/job-review.md, 「The close's turn」).
+// (docs/job-review.md, 「The close's send」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rework_that_passes_after_a_refused_close_is_handed_the_close_again() {
   let scratch = Scratch::new().await;
@@ -4816,11 +4815,11 @@ async fn a_rework_that_passes_after_a_refused_close_is_handed_the_close_again() 
   let at = crate::support::git::at(std::path::Path::new(&base));
 
   commit_ahead(&base, home.path(), "worker-rc", "work/126");
-  turns_held(&scratch, 86, "worker-rc").await;
+  sends_held(&scratch, 86, "worker-rc").await;
   said_done(&ground, 86, &[]).await;
   agency_jobs::job_review::reported(&ground, 86, "The change passes every check.", None, true).await;
-  agency_jobs::job_review::owed_turns(ground.clone(), None).await;
-  assert_eq!(owed_turn(&scratch, 86).await[0], json!("close"));
+  agency_jobs::job_review::owed_sends(ground.clone(), None).await;
+  assert_eq!(owed_send(&scratch, 86).await[0], json!("close"));
 
   scratch.run(r#"UPDATE "jobs" SET "state" = 'running' WHERE "id" = 86"#, vec![]).await;
   agency_jobs::job_review::reported(&ground, 86, "The close was refused.", None, true).await;
@@ -4840,7 +4839,7 @@ async fn a_rework_that_passes_after_a_refused_close_is_handed_the_close_again() 
   let (status, member) = call(port, reqwest::Method::POST, "/jobs/86/owner-pass", None).await;
 
   assert_eq!(status, 200, "{member}");
-  assert_eq!(owed_turn(&scratch, 86).await[0], json!("close"), "the close is handed again");
+  assert_eq!(owed_send(&scratch, 86).await[0], json!("close"), "the close is handed again");
   assert_ne!(read(port, 86).await["state"], "ended");
 
   let held = peers.lock().unwrap();
@@ -4856,7 +4855,7 @@ async fn a_rework_that_passes_after_a_refused_close_is_handed_the_close_again() 
 
 // Another merge may move main past a close before its report is examined: the checkout does not hold that main, so
 // it is fetched before anything counts as unmerged, and the close that merged is not handed again
-// (docs/job-review.md, 「The close's turn」).
+// (docs/job-review.md, 「The close's send」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_passed_close_report_ends_the_job_even_where_main_moved_on() {
   use crate::support::git::{at, git};
@@ -4877,10 +4876,10 @@ async fn a_passed_close_report_ends_the_job_even_where_main_moved_on() {
   let base = checkout_of(&scratch, home.path(), "worker-mm", false, false).await;
 
   commit_ahead(&base, home.path(), "worker-mm", "work/127");
-  turns_held(&scratch, 87, "worker-mm").await;
+  sends_held(&scratch, 87, "worker-mm").await;
   said_done(&ground, 87, &[]).await;
   agency_jobs::job_review::reported(&ground, 87, "The change passes every check.", None, true).await;
-  agency_jobs::job_review::owed_turns(ground.clone(), None).await;
+  agency_jobs::job_review::owed_sends(ground.clone(), None).await;
 
   // The close merges, and another merge lands on main from elsewhere.
   git(&["-C", &at(std::path::Path::new(&base)), "push", "-q", "origin", "HEAD:main"]);
@@ -4899,7 +4898,7 @@ async fn a_passed_close_report_ends_the_job_even_where_main_moved_on() {
 
   assert_eq!(status, 200, "{member}");
   assert_eq!(read(port, 87).await["state"], "ended");
-  assert_eq!(owed_turn(&scratch, 87).await[0], Value::Null, "no close turn is owed");
+  assert_eq!(owed_send(&scratch, 87).await[0], Value::Null, "no close send is owed");
 
   let held = peers.lock().unwrap();
   let accepted = held.reviews[&127].iter().filter(|one| one["kind"] == "accepted").count();
@@ -4909,7 +4908,7 @@ async fn a_passed_close_report_ends_the_job_even_where_main_moved_on() {
 
 // A stop that lands while the review writes the permission of its close ends the job and reads the item's record
 // before the entry stands, so the review takes the entry back once it finds the job no longer under review
-// (docs/job-review.md, 「The close's turn」).
+// (docs/job-review.md, 「The close's send」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_landing_as_the_close_is_permitted_has_the_permission_taken_back() {
   let scratch = Scratch::new().await;
@@ -4932,10 +4931,10 @@ async fn a_stop_landing_as_the_close_is_permitted_has_the_permission_taken_back(
 
   peers.lock().unwrap().pausing = Some((reached.clone(), release.clone()));
 
-  let turn = tokio::spawn({
+  let send = tokio::spawn({
     let ground = ground.clone();
 
-    async move { agency_jobs::job_review::owed_turns(ground, None).await }
+    async move { agency_jobs::job_review::owed_sends(ground, None).await }
   });
 
   tokio::time::timeout(Duration::from_secs(30), reached.notified())
@@ -4949,7 +4948,7 @@ async fn a_stop_landing_as_the_close_is_permitted_has_the_permission_taken_back(
 
   scratch.run(r#"UPDATE "jobs" SET "state" = 'ended' WHERE "id" = 84"#, vec![]).await;
   release.notify_one();
-  tokio::time::timeout(Duration::from_secs(30), turn)
+  tokio::time::timeout(Duration::from_secs(30), send)
     .await
     .expect("the pass ended")
     .unwrap();
@@ -4960,16 +4959,16 @@ async fn a_stop_landing_as_the_close_is_permitted_has_the_permission_taken_back(
     "the permission no job can use is taken back"
   );
   assert_eq!(
-    owed_turn(&scratch, 84).await[0],
+    owed_send(&scratch, 84).await[0],
     Value::Null,
-    "no close turn went out for a job that is no longer reviewing"
+    "no close send went out for a job that is no longer reviewing"
   );
 }
 
 // A job raised again on an item whose record still holds a permission its earlier job left opens its review by
 // taking the open and the testing entry back, so only its own review's close permits a commit; an entry waiting
 // for its deployment stays, and a review already opened leaves the record alone (docs/job-review.md, 「The close's
-// turn」).
+// send」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_review_opening_takes_back_the_permission_an_earlier_job_left() {
   let scratch = Scratch::new().await;
@@ -4988,7 +4987,7 @@ async fn a_review_opening_takes_back_the_permission_an_earlier_job_left() {
     .insert(125, item(125, "leased", json!({ "roomId": -5, "closeRecord": record })));
   running_at(&scratch, "worker-ro", 85, 125, &fixed_plan(), 1).await;
 
-  // The review of the job is opened already: its turn stands, so the record is not touched.
+  // The review of the job is opened already: its send stands, so the record is not touched.
   agency_jobs::job_review::opened(&ground, 85)
     .await
     .expect("the opened review answers its words");
@@ -5001,7 +5000,7 @@ async fn a_review_opening_takes_back_the_permission_an_earlier_job_left() {
 
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_stage" = NULL, "review_turn" = NULL, "review_stages" = NULL WHERE "id" = 85"#,
+      r#"UPDATE "jobs" SET "review_stage" = NULL, "review_step" = NULL, "review_stages" = NULL WHERE "id" = 85"#,
       vec![],
     )
     .await;
@@ -5031,12 +5030,12 @@ async fn the_verifier_fails_the_change_and_hands_the_implementation_the_work() {
 
   assert_eq!(
     stands(&scratch, 81).await,
-    json!({ "stage": 2, "waits": null, "turn": "work" }),
+    json!({ "stage": 2, "waits": null, "step": "work" }),
     "the failed change went back to the implementation"
   );
 
-  let turn = owed_turn(&scratch, 81).await;
-  let words = turn[1].as_str().unwrap_or_default();
+  let send = owed_send(&scratch, 81).await;
+  let words = send[1].as_str().unwrap_or_default();
   let review = &policy::job_review::JOB_REVIEW;
 
   assert!(words.contains("The verifier checked the change and it does not pass"), "{words}");
@@ -5056,14 +5055,14 @@ async fn the_verifier_fails_the_change_and_hands_the_implementation_the_work() {
 
   assert!(kinds.ends_with(&["report", "rejection"]), "{kinds:?}");
 
-  // The work going back is a turn its job carries, not a review waiting: the row says running at once, and the
+  // The work going back is a send its job carries, not a review waiting: the row says running at once, and the
   // log keeps the move with its code.
   assert_eq!(
     scratch
       .count(r#"SELECT COUNT(*) FROM "jobs" WHERE "id" = 81 AND "state" = 'running'"#, vec![])
       .await,
     1,
-    "a verifier's fail is the job's next turn, not a review"
+    "a verifier's fail is the job's next send, not a review"
   );
   assert_eq!(
     scratch
@@ -5079,7 +5078,7 @@ async fn the_verifier_fails_the_change_and_hands_the_implementation_the_work() {
 }
 
 // The rework a failed verification hands back works a stage that is not examined, so it is closed with that stage's
-// own word: the turn saying it runs the change on to the verification again, with the rework's report and the diff
+// own word: the send saying it runs the change on to the verification again, with the rework's report and the diff
 // beside it, and nothing told to the orderer (docs/job-review.md, 「A stage that is not examined runs on」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rework_after_a_failed_verification_runs_on_to_the_verification() {
@@ -5105,11 +5104,11 @@ async fn a_rework_after_a_failed_verification_runs_on_to_the_verification() {
 
   assert_eq!(
     stands(&scratch, 85).await,
-    json!({ "stage": 2, "waits": null, "turn": "work" }),
+    json!({ "stage": 2, "waits": null, "step": "work" }),
     "the failed change went back to the implementation"
   );
 
-  // The rework's turn went out, which is what stands the job running again as the turn is carried.
+  // The rework's send went out, which is what stands the job running again as the send is carried.
   scratch.run(r#"UPDATE "jobs" SET "state" = 'running' WHERE "id" = 85"#, vec![]).await;
   said_done(&ground, 85, &[]).await;
 
@@ -5142,8 +5141,8 @@ async fn a_rework_after_a_failed_verification_runs_on_to_the_verification() {
 
   assert_eq!(
     stands(&scratch, 85).await,
-    json!({ "stage": 3, "waits": null, "turn": "work" }),
-    "the rework ran on, with its turn going out"
+    json!({ "stage": 3, "waits": null, "step": "work" }),
+    "the rework ran on, with its send going out"
   );
   assert_eq!(waits(&scratch, 85).await, Value::Null, "no wait is written where a stage ran on");
 
@@ -5161,7 +5160,7 @@ async fn a_rework_after_a_failed_verification_runs_on_to_the_verification() {
 // A verification handed back to its implementation and run on again writes the change's files anew from what the
 // branches hold then: a repository whose diff is mended has the new content in its file, and one whose change is
 // gone leaves no file in the folder and no name in the instruction, the rest still passing the bound
-// (docs/job-review.md, 「The turns the review asks for」).
+// (docs/job-review.md, 「The sends the review asks for」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rework_after_a_failed_verification_hands_the_change_over_again_as_files_written_anew() {
   let scratch = Scratch::new().await;
@@ -5191,7 +5190,7 @@ async fn a_rework_after_a_failed_verification_hands_the_change_over_again_as_fil
 
   assert_eq!(
     stands(&scratch, 86).await,
-    json!({ "stage": 2, "waits": null, "turn": "work" }),
+    json!({ "stage": 2, "waits": null, "step": "work" }),
     "the failed change went back to the implementation"
   );
 
@@ -5245,7 +5244,7 @@ async fn a_rework_of_a_stage_that_is_not_examined_is_asked_for_the_word_that_run
   let agent = "reworking-chat-agent";
   let asked = &policy::job_review::JOB_REVIEW;
 
-  // The implementation's turn did not say its step is done, so its report is told with what was found.
+  // The implementation's send did not say its step is done, so its report is told with what was found.
   running(&scratch, "worker-rw", 86, 126, &[]).await;
   agency_jobs::job_review::reported(
     &ground,
@@ -5260,7 +5259,7 @@ async fn a_rework_of_a_stage_that_is_not_examined_is_asked_for_the_word_that_run
 
   assert_eq!(status, 200, "{member}");
 
-  let words = owed_turn(&scratch, 86).await[1].as_str().unwrap_or_default().to_owned();
+  let words = owed_send(&scratch, 86).await[1].as_str().unwrap_or_default().to_owned();
 
   assert!(words.contains("Mend its test before you end."), "{words}");
   assert!(
@@ -5268,7 +5267,7 @@ async fn a_rework_of_a_stage_that_is_not_examined_is_asked_for_the_word_that_run
     "the rework works a stage that is not examined, so it is asked for the word that runs it on: {words}"
   );
 
-  // The rework goes out as a turn of the job; this ground stands no places, so it fails as it goes out.
+  // The rework goes out as a send of the job; this ground stands no places, so it fails as it goes out.
   until_state(port, 86, "stopped").await;
 }
 
@@ -5304,7 +5303,7 @@ async fn the_checks_a_running_stage_named_ride_the_final_report_to_the_orderer()
   crate::support::git::git(&["-C", &at, "add", "guard.txt"]);
   crate::support::git::git(&["-C", &at, "commit", "-q", "-m", "cut the guard"]);
 
-  // The implementation's turn says its step is done, naming the check owed once the change is live.
+  // The implementation's send says its step is done, naming the check owed once the change is live.
   said_done(&ground, 90, &[check]).await;
   agency_jobs::job_review::reported(&ground, 90, "The guard is cut and its test passes.", None, true).await;
 
@@ -5314,13 +5313,13 @@ async fn the_checks_a_running_stage_named_ride_the_final_report_to_the_orderer()
     "the run-on keeps its stage's check on the job"
   );
 
-  // The verifier's turn rules the change passed, naming no check of its own.
+  // The verifier's send rules the change passed, naming no check of its own.
   said_done(&ground, 90, &[]).await;
   agency_jobs::job_review::reported(&ground, 90, "The change passes every check.", None, true).await;
 
   assert_eq!(
     stands(&scratch, 90).await,
-    json!({ "stage": null, "waits": "close", "turn": null }),
+    json!({ "stage": null, "waits": "close", "step": null }),
     "the verifier passed, so the close is owed"
   );
   assert_eq!(
@@ -5329,10 +5328,10 @@ async fn the_checks_a_running_stage_named_ride_the_final_report_to_the_orderer()
     "the verifier's word names no checks and clears none of the implementation's"
   );
 
-  // The close's turn merges and ends, naming no check.
+  // The close's send merges and ends, naming no check.
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_turn" = 'close', "state" = 'running' WHERE "id" = 90"#,
+      r#"UPDATE "jobs" SET "review_step" = 'close', "state" = 'running' WHERE "id" = 90"#,
       vec![],
     )
     .await;
@@ -5344,7 +5343,7 @@ async fn the_checks_a_running_stage_named_ride_the_final_report_to_the_orderer()
   assert_eq!(
     order,
     format!(
-      "Job#130 review: job 90, stage final, round 1, check promises, its turn named checks owed once it is live: {check}"
+      "Job#130 review: job 90, stage final, round 1, check promises, its send named checks owed once it is live: {check}"
     )
   );
   assert_eq!(
@@ -5355,7 +5354,7 @@ async fn the_checks_a_running_stage_named_ride_the_final_report_to_the_orderer()
 }
 
 // The word that runs a stage on is the latest word of its checks owed once the change is live: a rework's own
-// word stands in place of what the stage's first turn named (docs/job-review.md, 「A stage that is not examined
+// word stands in place of what the stage's first send named (docs/job-review.md, 「A stage that is not examined
 // runs on」).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_latest_running_word_keeps_the_checks_owed_once_live() {
@@ -5421,7 +5420,7 @@ async fn a_loop_taken_its_most_stops_at_a_question_to_the_supervisor() {
   agency_jobs::job_review::reported(&ground, 82, "The guard still refuses a good command.", None, true)
     .await;
 
-  let words = owed_turn(&scratch, 82).await[1].as_str().unwrap_or_default().to_owned();
+  let words = owed_send(&scratch, 82).await[1].as_str().unwrap_or_default().to_owned();
 
   assert!(
     words.contains(rejection) && words.contains("The guard still refuses a good command."),
@@ -5438,7 +5437,7 @@ async fn a_loop_taken_its_most_stops_at_a_question_to_the_supervisor() {
     .expect("the rework ran on to the verification");
   agency_jobs::job_review::reported(&ground, 82, "The guard still bites.", None, true).await;
 
-  assert_eq!(stands(&scratch, 82).await, json!({ "stage": 3, "waits": null, "turn": null }));
+  assert_eq!(stands(&scratch, 82).await, json!({ "stage": 3, "waits": null, "step": null }));
 
   let row =
     store::one(scratch.db(), r#"SELECT "state", "review_question" FROM "jobs" WHERE "id" = 82"#, vec![])
@@ -5554,7 +5553,7 @@ async fn a_loop_s_count_holds_across_a_restart_and_a_resumed_job() {
   agency_jobs::job_review::reported(&ground, 84, "The guard still bites.", None, true).await;
 
   assert_eq!(peers.lock().unwrap().questions.len(), 1);
-  assert_eq!(stands(&scratch, 84).await, json!({ "stage": 3, "waits": null, "turn": null }));
+  assert_eq!(stands(&scratch, 84).await, json!({ "stage": 3, "waits": null, "step": null }));
 
   scratch.run(r#"UPDATE "jobs" SET "state" = 'stopped' WHERE "id" = 84"#, vec![]).await;
   scratch
@@ -5648,12 +5647,12 @@ async fn a_failed_verification_sends_back_the_last_part_s_implementation() {
 
   assert_eq!(
     stands(&scratch, 91).await,
-    json!({ "stage": 3, "waits": null, "turn": "work" }),
+    json!({ "stage": 3, "waits": null, "step": "work" }),
     "the failed whole went back to the last part's implementation"
   );
 
-  let turn = owed_turn(&scratch, 91).await;
-  let words = turn[1].as_str().unwrap_or_default();
+  let send = owed_send(&scratch, 91).await;
+  let words = send[1].as_str().unwrap_or_default();
 
   assert!(words.contains("stage 3 of 4"), "{words}");
   assert!(words.contains("Part two still bites."), "{words}");
@@ -5716,9 +5715,9 @@ async fn review_moves(scratch: &Scratch, job: i64) -> Vec<Value> {
   .collect()
 }
 
-// The default pipeline from a job's first turn to its close, over work divided in two whose first verification
+// The default pipeline from a job's first send to its close, over work divided in two whose first verification
 // fails: the investigation, each part's implementation, the verification, the last part again and the
-// verification again, with the row keeping where each node stands at every turn (docs/job-review.md, 「Stages」 and
+// verification again, with the row keeping where each node stands at every send (docs/job-review.md, 「Stages」 and
 // 「Parts」).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_default_pipeline_runs_two_parts_through_a_failed_verification_to_the_close() {
@@ -5738,7 +5737,7 @@ async fn the_default_pipeline_runs_two_parts_through_a_failed_verification_to_th
   // The row as a job's launch leaves it, before its review opened.
   scratch
     .run(
-      r#"UPDATE "jobs" SET "review_stages" = NULL, "review_stage" = NULL, "review_turn" = NULL
+      r#"UPDATE "jobs" SET "review_stages" = NULL, "review_stage" = NULL, "review_step" = NULL
          WHERE "id" = 99"#,
       vec![],
     )
@@ -5799,7 +5798,7 @@ async fn the_default_pipeline_runs_two_parts_through_a_failed_verification_to_th
 
   agency_jobs::job_review::reported(&ground, 99, "The guard still bites.", None, true).await;
 
-  let words = owed_turn(&scratch, 99).await[1].as_str().unwrap_or_default().to_owned();
+  let words = owed_send(&scratch, 99).await[1].as_str().unwrap_or_default().to_owned();
 
   assert!(words.contains("stage 3 of 4"), "{words}");
   assert!(words.contains(rejection) && words.contains("The guard still bites."), "{words}");
@@ -5819,16 +5818,16 @@ async fn the_default_pipeline_runs_two_parts_through_a_failed_verification_to_th
   assert!(handed.words.contains("The guard is mended."), "{}", handed.words);
   assert_eq!(nodes(&scratch, 99).await, dev_nodes(("done", 1, 0), ("done", 2, 0), ("running", 1, 1)));
 
-  turns_held(&scratch, 99, "worker-dp").await;
+  sends_held(&scratch, 99, "worker-dp").await;
   said_done(&ground, 99, &[]).await;
   agency_jobs::job_review::reported(&ground, 99, "The change passes every check.", None, true).await;
 
-  assert_eq!(stands(&scratch, 99).await, json!({ "stage": null, "waits": "close", "turn": null }));
+  assert_eq!(stands(&scratch, 99).await, json!({ "stage": null, "waits": "close", "step": null }));
   assert_eq!(nodes(&scratch, 99).await, dev_nodes(("done", 1, 0), ("done", 2, 0), ("done", 1, 1)));
 
-  agency_jobs::job_review::owed_turns(ground.clone(), None).await;
+  agency_jobs::job_review::owed_sends(ground.clone(), None).await;
 
-  assert_eq!(owed_turn(&scratch, 99).await[0], json!("close"), "the close is handed over");
+  assert_eq!(owed_send(&scratch, 99).await[0], json!("close"), "the close is handed over");
   assert_eq!(
     review_moves(&scratch, 99).await,
     [
@@ -5891,7 +5890,7 @@ async fn a_job_keeping_only_its_stage_number_goes_on_from_the_node_of_that_stage
   );
   assert!(handed.words.contains(review.verifier_ask.trim()), "{}", handed.words);
   assert!(handed.words.contains("The guard is mended."), "{}", handed.words);
-  assert_eq!(stands(&scratch, 101).await, json!({ "stage": 3, "waits": null, "turn": "work" }));
+  assert_eq!(stands(&scratch, 101).await, json!({ "stage": 3, "waits": null, "step": "work" }));
   assert_eq!(nodes(&scratch, 101).await, dev_nodes(("done", 1, 0), ("done", 1, 0), ("running", 1, 0)));
 
   peers.lock().unwrap().items.insert(146, item(146, "leased", json!({ "roomId": -5 })));
@@ -5901,10 +5900,10 @@ async fn a_job_keeping_only_its_stage_number_goes_on_from_the_node_of_that_stage
 
   agency_jobs::job_review::reported(&ground, 102, "The guard still bites.", None, true).await;
 
-  let words = owed_turn(&scratch, 102).await[1].as_str().unwrap_or_default().to_owned();
+  let words = owed_send(&scratch, 102).await[1].as_str().unwrap_or_default().to_owned();
 
   assert!(words.contains("stage 2 of 3") && words.contains("The guard still bites."), "{words}");
-  assert_eq!(stands(&scratch, 102).await, json!({ "stage": 2, "waits": null, "turn": "work" }));
+  assert_eq!(stands(&scratch, 102).await, json!({ "stage": 2, "waits": null, "step": "work" }));
   assert_eq!(
     nodes(&scratch, 102).await,
     dev_nodes(("done", 1, 0), ("running", 1, 0), ("failed", 1, 1))
@@ -5939,7 +5938,7 @@ async fn a_verification_that_finds_the_work_cannot_pass_hands_it_to_the_orderer_
 
   assert_eq!(
     stands(&scratch, 97).await,
-    json!({ "stage": 4, "waits": null, "turn": null }),
+    json!({ "stage": 4, "waits": null, "step": null }),
     "the work stays at its verification, examined by the orderer, and is not sent back"
   );
 
@@ -6010,7 +6009,7 @@ async fn the_verification_s_pass_after_the_last_part_owes_the_close() {
 
   assert_eq!(
     stands(&scratch, 93).await,
-    json!({ "stage": null, "waits": "close", "turn": null }),
+    json!({ "stage": null, "waits": "close", "step": null }),
     "the whole passed, so the close is owed"
   );
 }
@@ -6046,7 +6045,7 @@ async fn a_part_that_committed_in_a_lent_checkout_passes_the_verification() {
 
   assert_eq!(
     stands(&scratch, 96).await,
-    json!({ "stage": null, "waits": "close", "turn": null }),
+    json!({ "stage": null, "waits": "close", "step": null }),
     "a committed lent checkout is the job's own work, so the verification passes"
   );
 }
@@ -6082,8 +6081,8 @@ async fn a_pass_over_one_part_keeps_the_whole_plan_and_hands_the_next_part_the_p
     "the pass keeps the whole plan: {member}"
   );
 
-  let turn = owed_turn(&scratch, 94).await;
-  let words = turn[1].as_str().unwrap_or_default();
+  let send = owed_send(&scratch, 94).await;
+  let words = send[1].as_str().unwrap_or_default();
 
   assert!(words.contains("stage 3 of 4"), "{words}");
   assert!(words.contains("The investigation found two things."), "{words}");
@@ -6092,7 +6091,7 @@ async fn a_pass_over_one_part_keeps_the_whole_plan_and_hands_the_next_part_the_p
 
 // The verification is handed what the supervisor said of the work since the plan, its sendings back and corrections
 // in order with the latest standing, and not agency's own sendings back, so a verifier does not fail work that
-// followed the supervisor's newer word (docs/job-review.md, 「The turns the review asks for」).
+// followed the supervisor's newer word (docs/job-review.md, 「The sends the review asks for」).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_verification_is_handed_what_the_supervisor_said_since_the_plan() {
   let scratch = Scratch::new().await;
@@ -6132,8 +6131,8 @@ async fn the_verification_is_handed_what_the_supervisor_said_since_the_plan() {
 
   assert_eq!(status, 200, "{member}");
 
-  let turn = owed_turn(&scratch, 98).await;
-  let words = turn[1].as_str().unwrap_or_default();
+  let send = owed_send(&scratch, 98).await;
+  let words = send[1].as_str().unwrap_or_default();
   let said = words
     .split("## What the supervisor said of the work since the plan")
     .nth(1)
@@ -6149,7 +6148,7 @@ async fn the_verification_is_handed_what_the_supervisor_said_since_the_plan() {
 }
 
 // What the supervisor said of the work cannot be read: the pass that would hand the verification over is refused
-// naming the item, and the job stands under review at its stage with no turn owed, rather than handing the
+// naming the item, and the job stands under review at its stage with no send owed, rather than handing the
 // verification over as though nothing was said.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pass_whose_supervisor_s_words_cannot_be_read_hands_no_verification_over() {
@@ -6184,7 +6183,7 @@ async fn a_pass_whose_supervisor_s_words_cannot_be_read_hands_no_verification_ov
 
   assert_eq!(row.try_get::<String>("", "state").unwrap(), "reviewing");
   assert_eq!(row.try_get::<Option<i64>>("", "review_stage").unwrap(), Some(2));
-  assert_eq!(owed_turn(&scratch, 99).await[0], Value::Null, "no verification turn is owed");
+  assert_eq!(owed_send(&scratch, 99).await[0], Value::Null, "no verification send is owed");
 }
 
 // The same where the stage runs on by its own word: what the supervisor said of the work cannot be read, so the
@@ -6228,7 +6227,7 @@ async fn a_stage_that_runs_on_whose_supervisor_s_words_cannot_be_read_hands_no_v
     row.try_get::<Option<String>>("", "review_check").unwrap().is_some(),
     "the report is examined as an examined stage's would be"
   );
-  assert_ne!(owed_turn(&scratch, 100).await[0], json!("work"), "no verification turn is owed");
+  assert_ne!(owed_send(&scratch, 100).await[0], json!("work"), "no verification send is owed");
 }
 
 // The checks a job's stages named that its row keeps unreadable refuse the word that the work is done, naming the
@@ -6257,7 +6256,7 @@ async fn a_job_whose_kept_live_checks_cannot_be_read_is_refused_naming_the_colum
 
 // The orderer's pass over the last part hands the verification the report before it and the plan itself, so the
 // verifier checks the work against the plan and not only against what the coder's report says of it
-// (docs/job-review.md, 「The turns the review asks for」).
+// (docs/job-review.md, 「The sends the review asks for」).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pass_over_the_last_part_hands_the_verification_the_plan() {
   let scratch = Scratch::new().await;
@@ -6283,8 +6282,8 @@ async fn a_pass_over_the_last_part_hands_the_verification_the_plan() {
   assert_eq!(status, 200, "{member}");
   assert_eq!(member["review"]["stage"], json!(4), "{member}");
 
-  let turn = owed_turn(&scratch, 97).await;
-  let words = turn[1].as_str().unwrap_or_default();
+  let send = owed_send(&scratch, 97).await;
+  let words = send[1].as_str().unwrap_or_default();
 
   assert!(words.contains("stage 4 of 4"), "{words}");
   assert!(words.contains("Part two is built."), "the report before it: {words}");

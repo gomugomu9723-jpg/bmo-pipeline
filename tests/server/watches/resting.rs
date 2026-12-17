@@ -1,18 +1,18 @@
-//! Which jobs wait and which work (docs/role-agents.md, 「When an agent is busy」): a job whose turn is on the
+//! Which jobs wait and which work (docs/role-agents.md, 「When an agent is busy」): a job whose send is on the
 //! model keeps its agent busy; a job under review, resting on its own background work or in a shell command of
-//! its turn, its check, its tests or its close, frees it, so one agent carries several jobs and is offered
-//! nothing new while a turn of one of them is on the model. The queue's standing, the idle notice, the launch and
+//! its send, its check, its tests or its close, frees it, so one agent carries several jobs and is offered
+//! nothing new while a send of one of them is on the model. The queue's standing, the idle notice, the launch and
 //! the agents' route read it alike.
 
 use agency_jobs::watches::closes;
-use agency_jobs::watches::machine_turn::{Reading, mark};
 use agency_jobs::watches::queue_idle::{Open, held, idle_agents};
+use agency_jobs::watches::resting::{Reading, mark};
 use agency_server::deployed::checkouts_by_name;
 use agency_server::order_run::dispatch;
 use agency_server::order_run::dispatch::{Asked, Wanted};
-use agency_server::turn_waits::in_command;
-use agency_server::turn_waits::read_calls;
-use agency_server::turn_waits::released;
+use agency_server::run_waits::in_command;
+use agency_server::run_waits::read_calls;
+use agency_server::run_waits::released;
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 
@@ -82,8 +82,8 @@ async fn free_everywhere(db: &DatabaseConnection, agent: &str, open: Open) -> (b
 const FREE: (bool, bool, bool, bool) = (true, true, true, true);
 const BUSY: (bool, bool, bool, bool) = (false, false, false, false);
 
-// A turn's record whose calls `calls`, each a tool's name and input, are made and, where `answered`, answered.
-fn turn_record(calls: &[(&str, Value)], answered: bool) -> Vec<Value> {
+// A send's record whose calls `calls`, each a tool's name and input, are made and, where `answered`, answered.
+fn send_record(calls: &[(&str, Value)], answered: bool) -> Vec<Value> {
   let uses: Vec<Value> = calls
     .iter()
     .enumerate()
@@ -103,33 +103,33 @@ fn turn_record(calls: &[(&str, Value)], answered: bool) -> Vec<Value> {
 }
 
 #[test]
-fn a_turn_waiting_on_shell_commands_alone_stands_in_a_shell_command() {
+fn a_run_waiting_on_shell_commands_alone_stands_in_a_shell_command() {
   let test = "bmo-testbed run -- cargo test -p first";
 
-  read_calls("job-calls-test", &turn_record(&[("Bash", json!({ "command": test }))], false), 0);
+  read_calls("job-calls-test", &send_record(&[("Bash", json!({ "command": test }))], false), 0);
   assert!(
     in_command().contains("job-calls-test"),
     "an open shell command asks nothing of the model"
   );
 
-  read_calls("job-calls-test", &turn_record(&[("Bash", json!({ "command": test }))], true), 0);
+  read_calls("job-calls-test", &send_record(&[("Bash", json!({ "command": test }))], true), 0);
   assert!(
     !in_command().contains("job-calls-test"),
-    "an answered command hands the turn back to the model"
+    "an answered command hands the send back to the model"
   );
 
   let beside_a_subagent = [("Bash", json!({ "command": test })), ("Agent", json!({ "prompt": "look" }))];
 
-  read_calls("job-calls-agent", &turn_record(&beside_a_subagent, false), 0);
+  read_calls("job-calls-agent", &send_record(&beside_a_subagent, false), 0);
   assert!(!in_command().contains("job-calls-agent"), "a subagent waited on works on the model");
 
-  read_calls("job-calls-ended", &turn_record(&[("Bash", json!({ "command": test }))], false), 0);
+  read_calls("job-calls-ended", &send_record(&[("Bash", json!({ "command": test }))], false), 0);
   released("job-calls-ended");
-  assert!(!in_command().contains("job-calls-ended"), "a turn that ended waits on nothing");
+  assert!(!in_command().contains("job-calls-ended"), "a send that ended waits on nothing");
 }
 
 #[test]
-fn the_line_telling_a_mark_s_turn_names_the_part_of_the_reading_that_holds_the_job() {
+fn the_line_telling_a_mark_s_send_names_the_part_of_the_reading_that_holds_the_job() {
   let resting = Reading {
     parked: ["job-71".to_owned()].into(),
     ..Reading::default()
@@ -140,12 +140,12 @@ fn the_line_telling_a_mark_s_turn_names_the_part_of_the_reading_that_holds_the_j
     in_command: ["job-71".to_owned()].into(),
     ..Reading::default()
   };
-  assert_eq!(checking.source("job-71"), Some("in a shell command of its turn"));
+  assert_eq!(checking.source("job-71"), Some("in a shell command of its send"));
 
   assert_eq!(Reading::default().source("job-71"), None, "a job no part names is on the model");
 }
 
-/// one agent carries one job until it ends: busy while its turn is on the model, while it runs a command, rests on
+/// one agent carries one job until it ends: busy while its send is on the model, while it runs a command, rests on
 /// its background work or stands under review, so a second job asking for the agent waits; a parked review frees
 /// the agent, the second job is let in on it, and the first keeps its seat
 #[tokio::test]
@@ -174,7 +174,7 @@ async fn one_agent_carries_one_job_through_every_wait_and_a_second_is_let_in_onl
 
   assert_eq!(first.seat.as_deref(), Some(agent));
 
-  // The job's turn is on the model: the agent is busy, and a job asking for it waits.
+  // The job's send is on the model: the agent is busy, and a job asking for it waits.
   assert_eq!(free_everywhere(db, agent, item_for(52, "second", agent)).await, BUSY);
 
   let second =
@@ -184,7 +184,7 @@ async fn one_agent_carries_one_job_through_every_wait_and_a_second_is_let_in_onl
 
   assert!(dispatch::acquire(&ground, &second).await.unwrap().is_none());
 
-  // Its turn runs a command in the foreground, then rests on its background work: the agent stays busy.
+  // Its send runs a command in the foreground, then rests on its background work: the agent stays busy.
   let checking = Reading {
     in_command: ["job-41".to_owned()].into(),
     ..Reading::default()
@@ -220,7 +220,7 @@ async fn one_agent_carries_one_job_through_every_wait_and_a_second_is_let_in_onl
   assert_eq!(state(&first.token).await, "active", "the parked job keeps its seat");
 }
 
-/// a launch onto an agent is refused while it carries a job, whether that job's turn is on the model, runs its
+/// a launch onto an agent is refused while it carries a job, whether that job's send is on the model, runs its
 /// checks in a shell command, rests on its background work or stands under review; the job keeps its checkout
 #[tokio::test]
 async fn a_launch_is_refused_while_the_agent_s_job_is_on_the_model_checks_rests_or_is_reviewed() {
@@ -242,11 +242,11 @@ async fn a_launch_is_refused_while_the_agent_s_job_is_on_the_model_checks_rests_
   job(&scratch, 71, 81, "first", "running", agent).await;
   let_in_seat(agency_jobs::control::work::job_seat(&ground, 71, &ask(71, "/checkouts/first", agent))).await;
 
-  // Its turn is on the model: no reading names the job, and a launch onto the agent is refused.
+  // Its send is on the model: no reading names the job, and a launch onto the agent is refused.
   assert!(mark(db, &Reading::default()).await.unwrap().is_empty());
   assert_eq!(free_everywhere(db, agent, item_for(82, "second", agent)).await, BUSY);
 
-  // Its turn runs its check in the foreground: the turn's watch names it in a shell command, and the agent stays
+  // Its send runs its check in the foreground: the send's watch names it in a shell command, and the agent stays
   // busy.
   let checking = Reading {
     in_command: ["job-71".to_owned()].into(),
@@ -262,7 +262,7 @@ async fn a_launch_is_refused_while_the_agent_s_job_is_on_the_model_checks_rests_
 
   assert_eq!((&shown["carries"], &shown["busy"]), (&json!(true), &json!(true)), "{shown}");
 
-  // Its program ends its turn on a long run left in the background: the agent stays busy.
+  // Its program ends its send on a long run left in the background: the agent stays busy.
   let resting = Reading {
     parked: ["job-71".to_owned()].into(),
     ..Reading::default()
@@ -271,7 +271,7 @@ async fn a_launch_is_refused_while_the_agent_s_job_is_on_the_model_checks_rests_
   mark(db, &resting).await.unwrap();
   assert_eq!(free_everywhere(db, agent, item_for(82, "second", agent)).await, BUSY);
 
-  // Its turn ends with its report: under review, the agent stays busy.
+  // Its send ends with its report: under review, the agent stays busy.
   scratch.run(r#"UPDATE "jobs" SET "state" = 'reviewing' WHERE "id" = 71"#, vec![]).await;
   mark(db, &resting).await.unwrap();
   assert_eq!(free_everywhere(db, agent, item_for(82, "second", agent)).await, BUSY);
@@ -307,10 +307,10 @@ fn an_item_stands_merged_only_while_no_close_of_it_tests() {
   assert_eq!(Reading::merged_of(&closes), [1].into());
 }
 
-/// a job whose item's close merged its commit frees its agent's seat while its verify turn is on the model, so a
+/// a job whose item's close merged its commit frees its agent's seat while its verify send is on the model, so a
 /// launch onto the agent goes through; a rework whose new close starts testing holds the seat again
 #[tokio::test]
-async fn a_job_whose_commit_is_merged_frees_its_agent_while_its_verify_turn_is_on_the_model() {
+async fn a_job_whose_commit_is_merged_frees_its_agent_while_its_verify_send_is_on_the_model() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = seeded(scratch.db(), home.path()).await;
@@ -330,7 +330,7 @@ async fn a_job_whose_commit_is_merged_frees_its_agent_while_its_verify_turn_is_o
   let_in_seat(agency_jobs::control::work::job_seat(&ground, 91, &ask(91, "/checkouts/first", agent))).await;
   assert_eq!(free_everywhere(db, agent, item_for(102, "second", agent)).await, BUSY);
 
-  // Its close merged its commit, and its verify turn is on the model: the agent is free.
+  // Its close merged its commit, and its verify send is on the model: the agent is free.
   let merged = Reading {
     merged: [101].into(),
     ..Reading::default()
@@ -366,7 +366,7 @@ async fn a_reviewing_job_whose_commit_merged_stays_free_when_the_deploy_takes_th
   job(&scratch, 91, 101, "first", "running", agent).await;
   let_in_seat(agency_jobs::control::work::job_seat(&ground, 91, &ask(91, "/checkouts/first", agent))).await;
 
-  // Its turn ends answered and it stands under review: the agent is still busy.
+  // Its send ends answered and it stands under review: the agent is still busy.
   scratch.run(r#"UPDATE "jobs" SET "state" = 'reviewing' WHERE "id" = 91"#, vec![]).await;
   assert_eq!(free_everywhere(db, agent, item_for(102, "second", agent)).await, BUSY);
 

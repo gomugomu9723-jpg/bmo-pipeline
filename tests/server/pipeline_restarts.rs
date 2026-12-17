@@ -1,19 +1,19 @@
 //! A pipeline apart across a restart, its own or agency's: it stands as its program beside agency's server, with
-//! the answers to its turns' sends and to the session reads that find one going scripted in front of that server,
+//! the answers to its sends and to the session reads that find one going scripted in front of that server,
 //! everything else passed through to it.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agency_server::turn_keys::{KeptEnd, PREFIX};
-use agency_server::turn_pickup::LET_GO;
-use agent_session::TurnEnd;
+use agency_server::run_pickup::LET_GO;
+use agency_server::send_keys::{KeptEnd, PREFIX};
+use agent_session::SendEnd;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use policy::resident_turn::RESIDENT_TURN;
+use policy::resident_run::RESIDENT_RUN;
 use policy::worker_words::WORKER_WORDS;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -25,7 +25,7 @@ use crate::support::standing::{self, Standing};
 pub(super) const TOKEN: &str = "secret";
 const BOUND: Duration = Duration::from_secs(120);
 
-// One send of a turn, held until the test answers it.
+// One send of a session, held until the test answers it.
 pub(super) struct Sent {
   session: String,
   pub(super) body: Value,
@@ -37,23 +37,23 @@ impl Sent {
     self.body["prompt"].as_str().unwrap()
   }
 
-  pub(super) fn answered(self, end: TurnEnd) {
-    let answer = KeptEnd::of(&self.session, "", &end).answer(self.prompt(), json!({}));
+  pub(super) fn answered(self, end: SendEnd) {
+    let answer = KeptEnd::of(&self.session, "", &end).answer();
 
     let _ = self.answer.send((StatusCode::CREATED, answer));
   }
 }
 
-pub(super) fn done() -> TurnEnd {
-  TurnEnd::answered("run", "All done.")
+pub(super) fn done() -> SendEnd {
+  SendEnd::answered("run", "All done.")
 }
 
-// The end agency keeps of a job's turn it let go at its restart.
-fn let_go(continues: Option<&str>) -> TurnEnd {
-  TurnEnd {
+// The end agency keeps of a job's send it let go at its restart.
+fn let_go(continues: Option<&str>) -> SendEnd {
+  SendEnd {
     ending: Some(LET_GO.to_owned()),
     continues: continues.map(str::to_owned),
-    ..TurnEnd::failed("run", "no record names it", None)
+    ..SendEnd::failed("run", "no record names it", None)
   }
 }
 
@@ -61,7 +61,7 @@ pub(super) struct Script {
   agency: String,
   starts: Mutex<Vec<Value>>,
   going: Mutex<Option<(String, String)>>,
-  // Session starts wait on it, so a test writes what the first turn finds before that turn goes out.
+  // Session starts wait on it, so a test writes what the first send finds before that send goes out.
   open: watch::Sender<bool>,
   sends: mpsc::UnboundedSender<Sent>,
 }
@@ -76,7 +76,7 @@ async fn through(State(script): State<Arc<Script>>, request: Request) -> Respons
       let _ = script.open.subscribe().wait_for(|open| *open).await;
       script.starts.lock().unwrap().push(serde_json::from_slice(&body).unwrap());
     }
-    ("POST", ["sessions", session, "turns"]) => {
+    ("POST", ["sessions", session, "messages"]) => {
       let (answer, answered) = oneshot::channel();
       let sent = Sent {
         session: (*session).to_owned(),
@@ -97,7 +97,7 @@ async fn through(State(script): State<Arc<Script>>, request: Request) -> Respons
         let member = json!({
           "id": session, "agentName": "helper", "scope": "role", "roomId": null, "provider": "p", "model": "m",
           "place": null, "generation": 1, "holder": null, "prefixChangeReason": null, "options": {},
-          "turnGoing": { "turnId": 1, "run": run },
+          "runGoing": run,
         });
 
         return axum::Json(member).into_response();
@@ -128,7 +128,7 @@ async fn through(State(script): State<Arc<Script>>, request: Request) -> Respons
   passed.body(Body::from_stream(answer.bytes_stream())).unwrap()
 }
 
-// A job launched by a pipeline apart, held before its first turn goes out.
+// A job launched by a pipeline apart, held before its first send goes out.
 pub(super) struct Scene {
   pipeline: Option<Standing>,
   pub(super) agency: Standing,
@@ -245,7 +245,7 @@ impl Scene {
     self.job = job["id"].as_i64().unwrap_or_else(|| panic!("the job was not launched: {job}"));
   }
 
-  // A word kept for the job, and the first turn let out.
+  // A word kept for the job, and the first send let out.
   async fn word_then_open(&self, word: &str) {
     self
       .prepared
@@ -263,10 +263,10 @@ impl Scene {
   }
 
   pub(super) async fn sent(&mut self) -> Sent {
-    tokio::time::timeout(BOUND, self.sends.recv()).await.expect("a turn was sent").unwrap()
+    tokio::time::timeout(BOUND, self.sends.recv()).await.expect("a send was sent").unwrap()
   }
 
-  // The job gone to its review with the last turn's answer, the words said into the turn listed under it.
+  // The job gone to its review with the last send's answer, the words said into the send listed under it.
   async fn reviewed(&self) {
     let (state, report) = self.ended().await;
 
@@ -296,7 +296,7 @@ impl Scene {
     self.prepared.scratch.count(query, vec![value]).await
   }
 
-  // Whether the job's one kept word stands marked handed, and how often its log says a turn carried it.
+  // Whether the job's one kept word stands marked handed, and how often its log says a send carried it.
   async fn word(&self) -> (bool, i64) {
     let handed = self
       .count(
@@ -312,7 +312,7 @@ impl Scene {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_waited_on_again_marks_the_words_it_carried_delivered() {
+async fn a_run_waited_on_again_marks_the_words_it_carried_delivered() {
   let mut scene = Scene::new().await;
 
   scene.word_then_open("Also say hello.").await;
@@ -344,7 +344,7 @@ async fn a_turn_waited_on_again_marks_the_words_it_carried_delivered() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_agency_let_go_goes_out_again_on_the_session_its_program_worked_in() {
+async fn a_send_agency_let_go_goes_out_again_on_the_session_its_program_worked_in() {
   let mut scene = Scene::new().await;
 
   scene.open();
@@ -352,7 +352,7 @@ async fn a_turn_agency_let_go_goes_out_again_on_the_session_its_program_worked_i
 
   let again = scene.sent().await;
 
-  assert!(again.prompt().starts_with(&RESIDENT_TURN.resumed_words), "{}", again.prompt());
+  assert!(again.prompt().starts_with(&RESIDENT_RUN.resumed_words), "{}", again.prompt());
   assert_eq!(scene.script.starts.lock().unwrap().last().unwrap()["continues"], "prog-1");
   again.answered(done());
 
@@ -360,7 +360,7 @@ async fn a_turn_agency_let_go_goes_out_again_on_the_session_its_program_worked_i
   assert_eq!(
     scene
       .count(
-        r#"SELECT COUNT(*) FROM "agent_log" WHERE "job_id" = $1 AND "text" = 'agency restarted before this job''s turn went out, so the job is launched again from what its row keeps.'"#,
+        r#"SELECT COUNT(*) FROM "agent_log" WHERE "job_id" = $1 AND "text" = 'agency restarted before this job''s send went out, so the job is launched again from what its row keeps.'"#,
         scene.job.into(),
       )
       .await,
@@ -369,7 +369,7 @@ async fn a_turn_agency_let_go_goes_out_again_on_the_session_its_program_worked_i
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_turn_let_go_while_the_pipeline_was_away_goes_out_again_with_the_words_no_program_took() {
+async fn a_send_let_go_while_the_pipeline_was_away_goes_out_again_with_the_words_no_program_took() {
   let mut scene = Scene::new().await;
 
   scene.word_then_open("Also say hello.").await;
@@ -394,7 +394,7 @@ async fn a_turn_let_go_while_the_pipeline_was_away_goes_out_again_with_the_words
 
   let attached = scene.sent().await;
 
-  assert_eq!(attached.body["key"], key.as_str(), "the turn's send is repeated under its key");
+  assert_eq!(attached.body["key"], key.as_str(), "the send is repeated under its key");
   attached.answered(let_go(None));
 
   let again = scene.sent().await;
@@ -404,5 +404,5 @@ async fn a_turn_let_go_while_the_pipeline_was_away_goes_out_again_with_the_words
   again.answered(done());
 
   scene.reviewed().await;
-  assert_eq!(scene.word().await, (true, 1), "the turn that carried them to its end marked them");
+  assert_eq!(scene.word().await, (true, 1), "the send that carried them to its end marked them");
 }

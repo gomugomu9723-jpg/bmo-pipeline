@@ -1,5 +1,5 @@
 //! The routes a pipeline answers for an agency whose process holds none of it (docs/api.md, 「Hook points」 and
-//! 「assignments and jobs」): each hook point asked at its address, and whether it carries a turn of a job.
+//! 「assignments and jobs」): each hook point asked at its address, and whether it carries a send of a job.
 
 use std::sync::{Arc, Mutex};
 

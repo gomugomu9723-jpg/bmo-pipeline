@@ -1,7 +1,7 @@
-//! A job stopped (docs/api.md, 「assignments and jobs」): the supervisor's stop whoever or whatever its turn was
-//! answering, asked by the supervisor the call names; a stop cutting the job's turn short and
-//! answering once that turn has ended, the job stopped with the stop's reason; and the job's checkout
-//! read as held by the job while its turn goes on, and free, taking the next item, once the stop has answered;
+//! A job stopped (docs/api.md, 「assignments and jobs」): the supervisor's stop whoever or whatever its send was
+//! answering, asked by the supervisor the call names; a stop cutting the job's send short and
+//! answering once that send has ended, the job stopped with the stop's reason; and the job's checkout
+//! read as held by the job while its send goes on, and free, taking the next item, once the stop has answered;
 //! and the job's slot given back with its stop, so the next job of its role is let in.
 
 use std::collections::HashMap;
@@ -16,7 +16,7 @@ use agency_server::lines::place::Place;
 use agency_server::now_ms;
 use agency_server::order_run::dispatch;
 use agency_server::places::Ground;
-use agency_server::turn_pickup::{InFlight, at_start, keep};
+use agency_server::run_pickup::{InFlight, at_start, keep};
 use harness_providers::Machine;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -69,7 +69,7 @@ async fn call(port: u16, method: reqwest::Method, path: &str, body: Option<Value
   (answer.status().as_u16(), answer.json().await.unwrap_or(Value::Null))
 }
 
-// A repository's checkout with one running job on an item, its assignment running; the job's turn under `run`
+// A repository's checkout with one running job on an item, its assignment running; the job's send under `run`
 // where it names one.
 async fn running(scratch: &Scratch, worker: &str, job: i64, item: i64, run: Option<&str>) {
   let now = now_ms();
@@ -109,7 +109,7 @@ async fn job_stop(port: u16, body: Value) -> (u16, Value) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stop_needs_no_turn_of_its_own_and_names_exactly_one_job() {
+async fn a_stop_needs_no_send_of_its_own_and_names_exactly_one_job() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let port = front(ground(&scratch, home.path())).await;
@@ -133,7 +133,7 @@ async fn a_stop_needs_no_turn_of_its_own_and_names_exactly_one_job() {
 
   assert_eq!((status, refused["code"].as_str()), (404, Some("no-job")), "{refused}");
 
-  // The supervisor carries no turn at all: the stop is made as its own word, the job stopped with the stop's
+  // The supervisor carries no send at all: the stop is made as its own word, the job stopped with the stop's
   // reason and its assignment released.
   let (status, stopped) = job_stop(port, stop("The owner called it off.")).await;
 
@@ -150,7 +150,7 @@ async fn a_stop_needs_no_turn_of_its_own_and_names_exactly_one_job() {
 
   assert_eq!(status, 409, "a job already stopped is refused: {refused}");
 
-  // Another supervisor stops its own job, its turn answering a room's messages rather than its owner's word.
+  // Another supervisor stops its own job, its send answering a room's messages rather than its owner's word.
   running(&scratch, "worker-b", 7202, 8412, None).await;
 
   let (status, stopped) = job_stop(
@@ -165,7 +165,7 @@ async fn a_stop_needs_no_turn_of_its_own_and_names_exactly_one_job() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stopped_job_s_turn_is_cut_short_first_and_its_checkout_takes_the_next_item() {
+async fn a_stopped_job_s_send_is_cut_short_first_and_its_checkout_takes_the_next_item() {
   let scratch = Scratch::new().await;
   crate::support::rows::harness(scratch.db()).await;
   let home = tempfile::tempdir().unwrap();
@@ -186,7 +186,7 @@ async fn a_stopped_job_s_turn_is_cut_short_first_and_its_checkout_takes_the_next
     writeln!(file, "{line}").unwrap();
   };
 
-  // The job's turn goes on in the worker's program across agency's restart, picked up and waited on.
+  // The job's send goes on in the worker's program across agency's restart, picked up and waited on.
   let _program = program::running(&place);
   running(&scratch, "worker-a", 8, 42, Some("job-8")).await;
   // It works in the repository's support checkout, as every launch does.
@@ -201,7 +201,6 @@ async fn a_stopped_job_s_turn_is_cut_short_first_and_its_checkout_takes_the_next
     scratch.db(),
     &InFlight {
       session: "worker-a@worker".into(),
-      turn: 1,
       run: "job-8".into(),
       key: None,
       agent: "worker-a".into(),
@@ -214,7 +213,7 @@ async fn a_stopped_job_s_turn_is_cut_short_first_and_its_checkout_takes_the_next
   )
   .await;
   append(
-    json!({ "kind": "start", "id": "j", "name": "job-8", "title": "a turn", "at": 1, "typed": false }),
+    json!({ "kind": "start", "id": "j", "name": "job-8", "title": "a send", "at": 1, "typed": false }),
   );
   at_start(&ground).await.unwrap();
 
@@ -222,7 +221,7 @@ async fn a_stopped_job_s_turn_is_cut_short_first_and_its_checkout_takes_the_next
 
   assert_eq!(view["jobId"], json!(8), "{view}");
 
-  // The program: its turn goes on until the stop's cancellation reaches it, and is then cut short.
+  // The program: its send goes on until the stop's cancellation reaches it, and is then cut short.
   let db = scratch.db().clone();
   let program = tokio::spawn({
     let place = place.path.clone();
@@ -245,7 +244,7 @@ async fn a_stopped_job_s_turn_is_cut_short_first_and_its_checkout_takes_the_next
     }
   });
 
-  // The stop answers only once the turn has ended, the job stopped with the stop's reason, not the turn's.
+  // The stop answers only once the send has ended, the job stopped with the stop's reason, not the send's.
   let (status, stopped) = call(
     port,
     reqwest::Method::PATCH,
@@ -254,7 +253,7 @@ async fn a_stopped_job_s_turn_is_cut_short_first_and_its_checkout_takes_the_next
   )
   .await;
 
-  assert!(program.await.unwrap(), "the stop reached the job's turn");
+  assert!(program.await.unwrap(), "the stop reached the job's send");
   assert_eq!(status, 200, "{stopped}");
   assert_eq!(
     (&stopped["state"], &stopped["outcome"], &stopped["report"]),

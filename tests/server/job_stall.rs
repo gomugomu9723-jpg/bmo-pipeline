@@ -1,6 +1,6 @@
-//! A job's turn that makes no progress told to its item's orderer (docs/agent-control.md, 「A run's tool calls are
+//! A job's send that makes no progress told to its item's orderer (docs/agent-control.md, 「A run's tool calls are
 //! held to a clock」): one instruction a stall, naming the job, the item, how long, and what it waits on with its
-//! last lines; none owed twice while one stands for the item; withdrawn once the turn moves, and told again for
+//! last lines; none owed twice while one stands for the item; withdrawn once the send moves, and told again for
 //! the next stall. A command the round rests on is named by its age and by the log its output really reaches,
 //! which is what its reader has to look at.
 
@@ -64,7 +64,7 @@ async fn a_stalled_job_is_told_once_withdrawn_as_it_moves_and_told_again_as_it_s
   assert_no_instruction(order);
 
   withdraw(scratch.db(), &vars, 51).await;
-  assert_eq!(peers.lock().unwrap().withdrawn(), ["1"], "the copy told is withdrawn as the turn moves");
+  assert_eq!(peers.lock().unwrap().withdrawn(), ["1"], "the copy told is withdrawn as the send moves");
 
   tell(scratch.db(), &vars, &member, &stall(15, vec![])).await;
 
@@ -75,8 +75,8 @@ async fn a_stalled_job_is_told_once_withdrawn_as_it_moves_and_told_again_as_it_s
     told[1]["said"]["order"]
       .as_str()
       .unwrap()
-      .contains("no tool call, the model's own turn wrote nothing new"),
-    "a stall with no call running says the model's turn stands: {}",
+      .contains("no tool call, the model's own send wrote nothing new"),
+    "a stall with no call running says the model's send stands: {}",
     told[1]["said"]["order"]
   );
 }
@@ -154,11 +154,11 @@ async fn a_job_with_no_item_is_told_to_nobody() {
   assert!(peers.lock().unwrap().instructed().is_empty());
 }
 
-// A job's turn's changes as its runner hands them: the job's row read from the store, its stall told once to the
-// item's orderer however often the call clock says it, and let go as the turn moves, the turn's end then
+// A job's send's changes as its runner hands them: the job's row read from the store, its stall told once to the
+// item's orderer however often the call clock says it, and let go as the send moves, the send's end then
 // withdrawing nothing more.
 #[tokio::test]
-async fn a_job_s_turn_watch_reads_its_job_tells_its_stall_once_and_lets_it_go_as_it_moves() {
+async fn a_job_s_send_watch_reads_its_job_tells_its_stall_once_and_lets_it_go_as_it_moves() {
   let scratch = Scratch::new().await;
   let (peers, vars) = stand().await;
 
@@ -190,9 +190,9 @@ async fn a_job_s_turn_watch_reads_its_job_tells_its_stall_once_and_lets_it_go_as
   assert_eq!(peers.lock().unwrap().withdrawn(), ["1"], "withdrawn once");
 }
 
-/// A job's turn told of with nobody keeping the jobs goes on as any other, and a turn of no job tells nobody.
+/// A job's send told of with nobody keeping the jobs goes on as any other, and a send of no job tells nobody.
 #[tokio::test]
-async fn a_moment_of_a_turn_nobody_follows_is_answered_with_nothing() {
+async fn a_moment_of_a_send_nobody_follows_is_answered_with_nothing() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = crate::support::grounds::ground_on(scratch.db().clone(), home.path());
@@ -201,7 +201,7 @@ async fn a_moment_of_a_turn_nobody_follows_is_answered_with_nothing() {
   assert_eq!(job_listener::tell(&ground, None, Moment::Ended).await, None);
 }
 
-/// A job its turn's loop ended keeps the loop as its cause.
+/// A job its send's loop ended keeps the loop as its cause.
 #[tokio::test]
 async fn a_loop_that_ended_a_job_is_kept_as_its_cause() {
   let scratch = Scratch::new().await;

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
-use agent_session::{JobMark, SessionId, Sessions, TurnEnd};
+use agent_session::{JobMark, SendEnd, SessionId, Sessions};
 use policy::fill_marks;
 use policy::job_review::{Condition, JOB_REVIEW, Node, NodeKind, Pipeline};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
@@ -24,20 +24,20 @@ use agency_server::order_run::dispatch::{self, Request};
 use agency_server::places::Ground;
 use agency_server::run_ledger::Spent;
 
-// The branches this process carries a turn of, or has sent out to: a branch is marked from before its seat is asked
-// until its turn's end is taken. A mark says whether its branch was stopped meanwhile, its turn's end then nothing.
+// The branches this process carries a send of, or has sent out to: a branch is marked from before its seat is asked
+// until its send's end is taken. A mark says whether its branch was stopped meanwhile, its send's end then nothing.
 static CARRIED: LazyLock<Mutex<BTreeMap<(i64, String), bool>>> = LazyLock::new(Default::default);
 
 fn carried() -> MutexGuard<'static, BTreeMap<(i64, String), bool>> {
   CARRIED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether this process carries a turn of a branch of the job now.
+/// Whether this process carries a send of a branch of the job now.
 pub(crate) fn carries(id: i64) -> bool {
   carried().keys().any(|(job, _)| *job == id)
 }
 
-/// Whether the branch at `key`, whose turn this process carries, was stopped because another of its fork failed.
+/// Whether the branch at `key`, whose send this process carries, was stopped because another of its fork failed.
 pub(crate) fn stopped(id: i64, key: &str) -> bool {
   carried().get(&(id, key.to_owned())).copied().unwrap_or(false)
 }
@@ -70,7 +70,7 @@ impl Drop for Mark {
   }
 }
 
-/// Why a job on `worker` does not fork, where it does not: `carries` says whether places stand to carry its turns.
+/// Why a job on `worker` does not fork, where it does not: `carries` says whether places stand to carry its sends.
 pub(crate) async fn cannot_fork(ground: &Ground, worker: &str, carries: bool) -> Option<String> {
   if !carries {
     return Some(JOB_REVIEW.run_on_unplaced.clone());
@@ -123,8 +123,8 @@ pub(crate) async fn fork(
     &ground.db,
     &format!(
       r#"UPDATE "jobs" SET "review_stages" = $1, "review_stage" = $2, "review_round" = 1, "review_waits" = $3,
-           "review_turn" = NULL, "review_check" = NULL, "review_words" = NULL, "review_told" = NULL,
-           "review_since" = NULL, "turn_words" = NULL, "report" = $5, "state" = 'reviewing',
+           "review_step" = NULL, "review_check" = NULL, "review_words" = NULL, "review_told" = NULL,
+           "review_since" = NULL, "owed_words" = NULL, "report" = $5, "state" = 'reviewing',
            "review_session" = NULL, "review_finding" = $11, "review_nodes" = $12, "review_live_checks" = $13,
            {SPENT_ADDED}
          WHERE "id" = $6 AND "state" IN ('starting', 'running', 'reviewing')"#
@@ -293,9 +293,9 @@ pub(crate) async fn seat_taken(
     .map_err(|why| format!("job {id}: a branch's seat was not kept: {why}"))
 }
 
-/// The session, run name and ledger run of a branch's turn as it goes out, kept on its node; an error where the job
+/// The session, run name and ledger run of a branch's send as it goes out, kept on its node; an error where the job
 /// no longer waits on that branch.
-pub(crate) async fn turn_began(
+pub(crate) async fn send_began(
   db: &DatabaseConnection,
   id: i64,
   key: &str,
@@ -357,20 +357,20 @@ pub async fn dispatch<S: Sessions + 'static>(ground: Arc<Ground>, sessions: Arc<
   }
 
   for mark in marks {
-    tokio::spawn(branch_turn(ground.clone(), sessions.clone(), mark));
+    tokio::spawn(branch_send(ground.clone(), sessions.clone(), mark));
   }
 }
 
-// One branch's turn from its words to its end. Boxed, since its end sends out the branches that wait.
-fn branch_turn<S: Sessions + 'static>(
+// One branch's send from its words to its end. Boxed, since its end sends out the branches that wait.
+fn branch_send<S: Sessions + 'static>(
   ground: Arc<Ground>,
   sessions: Arc<S>,
   mark: Mark,
 ) -> Pin<Box<dyn Future<Output = ()> + Send>> {
   Box::pin(async move {
     let (id, key) = (mark.0, mark.1.clone());
-    let turn = match opening(&ground, id, &key).await {
-      Ok(Some(Opened::Turn(branch, words))) => {
+    let send = match opening(&ground, id, &key).await {
+      Ok(Some(Opened::Send(branch, words))) => {
         work::launched_branch(&ground, sessions.clone(), id, &branch, &words).await
       }
       Ok(Some(Opened::Tool(node))) => work::called_tool(&ground, id, Some(&key), &node).await,
@@ -381,22 +381,22 @@ fn branch_turn<S: Sessions + 'static>(
       }
     };
 
-    turn_taken(ground, sessions, mark, turn).await;
+    send_taken(ground, sessions, mark, send).await;
   })
 }
 
-// What follows the turn of a branch, however it came back. Boxed, since its end sends out the branches that wait.
-fn turn_taken<S: Sessions + 'static>(
+// What follows the send of a branch, however it came back. Boxed, since its end sends out the branches that wait.
+fn send_taken<S: Sessions + 'static>(
   ground: Arc<Ground>,
   sessions: Arc<S>,
   mark: Mark,
-  turn: Result<Option<Ended>, String>,
+  send: Result<Option<Ended>, String>,
 ) -> Pin<Box<dyn Future<Output = ()> + Send>> {
   Box::pin(async move {
     let (id, key) = (mark.0, mark.1.clone());
 
     if stopped(id, &key) {
-      if let Ok(Some((_, _, _, spent))) = turn {
+      if let Ok(Some((_, _, _, spent))) = send {
         work::spent_added(&ground.db, id, spent).await;
         work::add_job_cost(&ground.db, id, spent, None).await;
       }
@@ -404,7 +404,7 @@ fn turn_taken<S: Sessions + 'static>(
       return let_off(ground, sessions, mark).await;
     }
 
-    if work::was_let_go(&turn) {
+    if work::was_let_go(&send) {
       drop(mark);
 
       match changed(&ground.db, id, &key, |at| at.session = None).await {
@@ -416,9 +416,9 @@ fn turn_taken<S: Sessions + 'static>(
       return;
     }
 
-    let end = match turn {
+    let end = match send {
       Ok(Some(end)) => end,
-      // The job was called off before the turn came to an end.
+      // The job was called off before the send came to an end.
       Ok(None) => return,
       Err(why) => ("stopped".to_owned(), Some("failed".to_owned()), Some(why), None),
     };
@@ -435,7 +435,7 @@ fn turn_taken<S: Sessions + 'static>(
       return let_off(ground, sessions, mark).await;
     }
 
-    // Let go before the job's own turn is carried, which may fork into this branch again.
+    // Let go before the job's own send is carried, which may fork into this branch again.
     drop(mark);
 
     if let Some(handed) = handed {
@@ -457,7 +457,7 @@ async fn let_off<S: Sessions + 'static>(ground: Arc<Ground>, sessions: Arc<S>, m
   dispatch(ground, sessions, id).await;
 }
 
-// The branch at `key` and the words its turn opens on: the job's prompt, the head of its stage, the report of the
+// The branch at `key` and the words its send opens on: the job's prompt, the head of its stage, the report of the
 // node before it and its step. None where it is no longer under way or already has a session.
 async fn opening(ground: &Ground, id: i64, key: &str) -> Result<Option<Opened>, String> {
   let mut standing = job_review::standing(&ground.db, id).await.map_err(|why| why.error)?;
@@ -476,7 +476,7 @@ async fn opening(ground: &Ground, id: i64, key: &str) -> Result<Option<Opened>, 
     return Ok(None);
   };
 
-  // A turn going out has said nothing yet of its work being done, and a stop left standing over its run's name by a
+  // A send going out has said nothing yet of its work being done, and a stop left standing over its run's name by a
   // process that ended before taking it back would refuse it.
   agency_server::queue::settings::forget(&ground.db, &job_review::said_done_key(id, Some(key)))
     .await
@@ -488,9 +488,9 @@ async fn opening(ground: &Ground, id: i64, key: &str) -> Result<Option<Opened>, 
   Ok(Some(opened))
 }
 
-// What a branch opens on: a turn, on the branch's seat and the words its turn opens on, or a tool the node calls.
+// What a branch opens on: a send, on the branch's seat and the words its send opens on, or a tool the node calls.
 enum Opened {
-  Turn(Branch, String),
+  Send(Branch, String),
   Tool(Node),
 }
 
@@ -529,7 +529,7 @@ async fn words_of(
     agent,
   };
 
-  Ok(Some(Opened::Turn(branch, words)))
+  Ok(Some(Opened::Send(branch, words)))
 }
 
 // The report the node at `key` of a branch goes on from: the fork node's, which the job's row keeps, for the head
@@ -566,9 +566,9 @@ async fn report_before(
   job_review::last_report(ground, id, standing.item, stage).await
 }
 
-// The end of the turn of the branch at `key`: its report written under its stage, its node ended as its word says,
+// The end of the send of the branch at `key`: its report written under its stage, its node ended as its word says,
 // its seat given back, and what stands behind it put under way. A job that no longer waits on the branch, or was
-// asked to stop, drops it. The job's own turn to carry on, where the branch failed back along its `fail` edge.
+// asked to stop, drops it. The job's own send to carry on, where the branch failed back along its `fail` edge.
 async fn ended<S: Sessions + 'static>(
   ground: Arc<Ground>,
   sessions: Arc<S>,
@@ -743,7 +743,7 @@ async fn failed(ground: &Ground, id: i64, standing: &Standing, key: &str, words:
         _ => words.to_owned(),
       };
 
-      // The failed branch stays the node under way, so a turn the supervisor asks for works it; the rest wait.
+      // The failed branch stays the node under way, so a send the supervisor asks for works it; the rest wait.
       for (other, _) in &beside {
         if other != key {
           nodes.wait(other);
@@ -765,7 +765,7 @@ async fn failed(ground: &Ground, id: i64, standing: &Standing, key: &str, words:
   };
   let written = match written {
     Ok(ruled) => {
-      // Before the writing stands, so a branch whose turn ends on reading it finds itself stopped already.
+      // Before the writing stands, so a branch whose send ends on reading it finds itself stopped already.
       cancel_beside(ground, id, key, &beside).await;
       held.commit().await.map(|()| ruled).map_err(|why| why.to_string())
     }
@@ -892,27 +892,27 @@ async fn joined<S: Sessions + 'static>(
   }
 }
 
-// The turns of branches picked up across agency's restart: an end heard before anything waits on it, and who waits for
+// The sends of branches picked up across agency's restart: an end heard before anything waits on it, and who waits for
 // one not heard yet.
 static PICKED: LazyLock<Mutex<BTreeMap<(i64, String), Picked>>> = LazyLock::new(Default::default);
 
 enum Picked {
-  Heard(Box<TurnEnd>),
-  Awaited(oneshot::Sender<TurnEnd>),
+  Heard(Box<SendEnd>),
+  Awaited(oneshot::Sender<SendEnd>),
 }
 
 fn picked() -> MutexGuard<'static, BTreeMap<(i64, String), Picked>> {
   PICKED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The node of the job's branch whose turn goes out as `run`, none for another turn's run.
+/// The node of the job's branch whose send goes out as `run`, none for another send's run.
 pub(crate) fn branch_of(id: i64, run: &str) -> Option<&str> {
   run.strip_prefix(&run_name(id, ""))
 }
 
-/// The end of a branch's turn that agency's restart left in flight, as agency's pickup read it. A pipeline standing
-/// apart waits on such a turn in its session itself, so it takes none from here.
-pub(crate) fn picked_up(id: i64, key: &str, end: TurnEnd) {
+/// The end of a branch's send that agency's restart left in flight, as agency's pickup read it. A pipeline standing
+/// apart waits on such a send in its session itself, so it takes none from here.
+pub(crate) fn picked_up(id: i64, key: &str, end: SendEnd) {
   if crate::agency::apart().is_some() {
     return;
   }
@@ -926,15 +926,15 @@ pub(crate) fn picked_up(id: i64, key: &str, end: TurnEnd) {
   }
 }
 
-// Where the end of a turn the process before sent out is to come from.
+// Where the end of a send the process before sent out is to come from.
 enum Followed {
-  Heard(Box<TurnEnd>),
-  Awaited(oneshot::Receiver<TurnEnd>),
+  Heard(Box<SendEnd>),
+  Awaited(oneshot::Receiver<SendEnd>),
   Session(Arc<JobSessions>, SessionId, String),
 }
 
 /// The branches of the jobs the process before left waiting on them, each taken up by itself (docs/job-review.md,
-/// 「Stages」): a turn still held is waited on, one whose end was heard is taken, one nothing will end goes out again,
+/// 「Stages」): a send still held is waited on, one whose end was heard is taken, one nothing will end goes out again,
 /// as does a branch that had not gone out; an ended branch is not run again, and a join every branch of which ended
 /// is handed on.
 pub async fn take_up<S: Sessions + 'static>(ground: &Arc<Ground>, sessions: Arc<S>) {
@@ -1015,13 +1015,13 @@ async fn taken_up<S: Sessions + 'static>(ground: &Arc<Ground>, sessions: Arc<S>,
 
           match over.attach(&session, job, words).await {
             Ok(end) => end,
-            Err(fault) => TurnEnd::failed(run, fault.message, None),
+            Err(fault) => SendEnd::failed(run, fault.message, None),
           }
         }
       };
-      let turn = work::branch_turn_taken_up(&ground, ledger.unwrap_or_default(), end).await;
+      let send = work::branch_send_taken_up(&ground, ledger.unwrap_or_default(), end).await;
 
-      turn_taken(ground, sessions, mark, turn).await;
+      send_taken(ground, sessions, mark, send).await;
     });
   }
 
@@ -1050,7 +1050,7 @@ async fn standing_item(ground: &Ground, id: i64) -> Option<i64> {
   job_review::standing(&ground.db, id).await.ok().map(|standing| standing.item)
 }
 
-// Where the end of the turn of the branch at `key`, sent out into `session` as `run`, is to come from; none where
+// Where the end of the send of the branch at `key`, sent out into `session` as `run`, is to come from; none where
 // nothing will end it.
 async fn follow(
   ground: &Ground,
@@ -1064,20 +1064,20 @@ async fn follow(
   if crate::agency::apart().is_some() {
     let Some(here) = sessions::of_ground(ground) else { return Ok(None) };
 
-    if !work::turn_followed(ground, &here, id, &session, run, ledger).await? {
+    if !work::send_followed(ground, &here, id, &session, run, ledger).await? {
       return Ok(None);
     }
 
-    // A tool node runs no turn, so no session of its own is followed.
-    let Some(Opened::Turn(_, words)) = words_of(ground, id, standing, key).await? else {
+    // A tool node runs no send, so no session of its own is followed.
+    let Some(Opened::Send(_, words)) = words_of(ground, id, standing, key).await? else {
       return Ok(None);
     };
 
     return Ok(Some(Followed::Session(here, session, words)));
   }
 
-  // Read before the ends heard: a turn is let go of only once its end was told.
-  let held = agency_server::turn_pickup::kept(&ground.db, run).await;
+  // Read before the ends heard: a send is let go of only once its end was told.
+  let held = agency_server::run_pickup::kept(&ground.db, run).await;
   let at = (id, key.to_owned());
   let mut picked = picked();
 
@@ -1130,7 +1130,7 @@ async fn join_again<S: Sessions + 'static>(
 }
 
 // The reports of the branches that meet at the join `join`, each under its node's name. `own` is the node and report
-// of a turn that just ended, whose entry may not be written yet.
+// of a send that just ended, whose entry may not be written yet.
 async fn gathered(
   ground: &Ground,
   id: i64,
@@ -1177,7 +1177,7 @@ async fn content_behind(
   Ok(content)
 }
 
-/// What stage `next` is handed as a turn of the job's own at stage `left` goes on to it with `report`: the reports
+/// What stage `next` is handed as a send of the job's own at stage `left` goes on to it with `report`: the reports
 /// of every branch where `left` is a node of one, whose join the job then passed.
 pub(crate) async fn content_on(
   ground: &Ground,

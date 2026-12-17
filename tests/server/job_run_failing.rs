@@ -2,7 +2,7 @@
 //! item's orderer before that run ends (docs/agent-control.md, 「A command the round rests on is held to the same
 //! clock」): one instruction a command, naming the job, its worker, the command, how long it has run, which log
 //! says so and when it last grew, its last lines and what the runner counted; two commands of one job told apart;
-//! nothing owed for a job with no item, and every copy let go as the turn ends.
+//! nothing owed for a job with no item, and every copy let go as the send ends.
 
 use agency_jobs::job_run_failing::{tell, withdraw};
 use agency_server::door::tool_clock::{Counts, FailingCommand, LogRead};
@@ -39,7 +39,7 @@ fn failing(minutes: i64, task: &str) -> FailingCommand {
 }
 
 #[tokio::test]
-async fn a_run_that_keeps_failing_is_told_whole_before_it_ends_and_let_go_as_the_turn_ends() {
+async fn a_run_that_keeps_failing_is_told_whole_before_it_ends_and_let_go_as_the_send_ends() {
   let scratch = Scratch::new().await;
   let (peers, vars) = stand().await;
   let member = json!({ "id": 913, "itemId": 56, "workerName": "w1", "roomId": null, "state": "running" });
@@ -82,11 +82,11 @@ async fn a_run_that_keeps_failing_is_told_whole_before_it_ends_and_let_go_as_the
 
   let gone = peers.lock().unwrap().withdrawn();
 
-  assert_eq!(gone.len(), 2, "both copies told are withdrawn as the turn ends: {gone:?}");
+  assert_eq!(gone.len(), 2, "both copies told are withdrawn as the send ends: {gone:?}");
 }
 
-// The failing run of a job whose turn is watched: the job's row read once from the store, its command told to the
-// item's orderer however often the rest finds it failing, and the notice let go as the turn ends.
+// The failing run of a job whose send is watched: the job's row read once from the store, its command told to the
+// item's orderer however often the rest finds it failing, and the notice let go as the send ends.
 #[tokio::test]
 async fn a_resting_job_s_watch_tells_its_failing_run_from_its_row_once() {
   let scratch = Scratch::new().await;

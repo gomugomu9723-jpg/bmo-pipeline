@@ -1,6 +1,6 @@
 //! The pipeline as a program of its own beside agency's server: a job ends there as one run in the server's process
 //! does and is taken from its intake to its close, a supervisor stops it over agency's address whoever that
-//! supervisor's turn was answering, and the pipeline's points and the moments of the jobs' turns cross between the
+//! supervisor's send was answering, and the pipeline's points and the moments of the jobs' sends cross between the
 //! two.
 
 use std::time::Duration;
@@ -9,7 +9,7 @@ use agency_server::hooks::KEPT_PREFIX;
 use agency_server::job_hold::{CARD, Hold};
 use agency_server::job_listener::{JobMomentTold, Moment};
 use agency_server::queue::settings;
-use agent_session::TurnEnd;
+use agent_session::SendEnd;
 use bmo_agency_client::{AgencyClient, JobStopAsk, PublishedEvent};
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -65,7 +65,7 @@ async fn a_job_of_a_pipeline_apart_ends_as_one_run_in_process() {
 
   assert_eq!(here.end.0, "ended", "{}", here.end.2);
   assert_eq!(apart.end, here.end);
-  assert_eq!(keyed(&apart).await, 1, "the job's turn went over agency's routes");
+  assert_eq!(keyed(&apart).await, 1, "the job's send went over agency's routes");
 }
 
 fn client(port: u16) -> AgencyClient {
@@ -142,19 +142,19 @@ async fn a_job_of_a_pipeline_apart_is_taken_from_its_intake_to_its_close() {
 
   scene.open();
 
-  // Each stage's turn says its step done, as its program does, and answers: the investigation and the
+  // Each stage's send says its step done, as its program does, and answers: the investigation and the
   // implementation run on, and the verification's word passes the work.
   for role in ["scout", "coder", "verifier"] {
-    let turn = scene.sent().await;
+    let send = scene.sent().await;
     let running = job(&scene).await;
 
     assert_eq!(running["roleName"], role, "{running}");
-    assert!(carried(&scene).await, "the pipeline says it carries the turn it sent");
+    assert!(carried(&scene).await, "the pipeline says it carries the send it sent");
 
     let said = json!({ "runName": running["runName"] });
 
     scene.call(Method::POST, "/work-done", Some(said)).await;
-    turn.answered(done());
+    send.answered(done());
   }
 
   // With nothing to merge, the verification's report is the final one, and the pass of it closes the job.
@@ -188,7 +188,7 @@ async fn a_supervisor_stops_a_job_the_pipeline_apart_carries() {
 
   scene.open();
 
-  let turn = scene.sent().await;
+  let send = scene.sent().await;
   let run = job(&scene).await["runName"].as_str().unwrap().to_owned();
   let ask = JobStopAsk {
     agent_name: "harness".to_owned(),
@@ -198,10 +198,10 @@ async fn a_supervisor_stops_a_job_the_pipeline_apart_carries() {
   };
   let server = client(scene.agency.port);
 
-  // The supervisor carries no turn of its own: the stop is made as its own, over agency's address.
+  // The supervisor carries no send of its own: the stop is made as its own, over agency's address.
   let stopping = tokio::spawn(async move { server.create_job_stops(&ask).await.map(drop) });
 
-  // The stop answers once the turn it cancelled over agency's route has ended.
+  // The stop answers once the send it cancelled over agency's route has ended.
   counted(
     &scene,
     r#"SELECT COUNT(*) FROM "settings" WHERE "key" = $1"#,
@@ -209,7 +209,7 @@ async fn a_supervisor_stops_a_job_the_pipeline_apart_carries() {
     1,
   )
   .await;
-  turn.answered(TurnEnd::failed("run", "cancelled", None));
+  send.answered(SendEnd::failed("run", "cancelled", None));
   tokio::time::timeout(Duration::from_secs(60), stopping)
     .await
     .expect("the stop answered")
@@ -229,7 +229,7 @@ async fn the_pipeline_apart_registers_its_points_and_hears_the_moments_agency_pu
   scene.open();
 
   // Held unanswered, so nothing but the moments moves the job's row.
-  let _turn = scene.sent().await;
+  let _send = scene.sent().await;
   let server = client(scene.agency.port);
   let asked_at = format!("http://127.0.0.1:{}/job-hooks", scene.ports.0);
   let listed = server.list_hooks().await.unwrap().items;

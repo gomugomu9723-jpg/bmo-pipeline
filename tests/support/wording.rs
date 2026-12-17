@@ -1,7 +1,7 @@
-//! What a turn's text carries: the data of what changed and no sentence telling the model what to do
+//! What a send's text carries: the data of what changed and no sentence telling the model what to do
 //! (docs/agent-control.md, 「Every queue notice is one line」).
 
-// The sentences a turn used to carry, before they moved into the session's system prompt. A notice that
+// The sentences a send used to carry, before they moved into the session's system prompt. A notice that
 // brings one back has been written wrong even where its data still stands.
 const INSTRUCTIONS: &[&str] = &[
   "Say in one line",

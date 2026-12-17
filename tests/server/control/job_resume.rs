@@ -1,6 +1,6 @@
-//! A job whose turn had not gone out when agency restarted (docs/api.md, 「assignments and jobs」): the start
-//! launches again every job still `starting`, every `running` job that keeps the words of a turn that never came
-//! back, and every `reviewing` job whose review's turn was still taking its checkout back, and leaves the rest to
+//! A job whose send had not gone out when agency restarted (docs/api.md, 「assignments and jobs」): the start
+//! launches again every job still `starting`, every `running` job that keeps the words of a send that never came
+//! back, and every `reviewing` job whose review's send was still taking its checkout back, and leaves the rest to
 //! the pass that ends a job left running; a job's slot request still waiting in the line is taken up again
 //! rather than asked anew; and a work order whose job service drops the connection or answers an error is asked
 //! again, the job held meanwhile, never read as none, and the review it opens is opened once (docs/job-review.md,
@@ -64,7 +64,7 @@ async fn resumed_in_log(scratch: &Scratch, id: i64) -> bool {
 }
 
 #[tokio::test]
-async fn the_start_launches_again_every_job_whose_turn_had_not_gone_out_and_leaves_the_rest_to_the_reap() {
+async fn the_start_launches_again_every_job_whose_send_had_not_gone_out_and_leaves_the_rest_to_the_reap() {
   let scratch = Scratch::new().await;
   let home = tempfile::tempdir().unwrap();
   let ground = test_ground(&scratch, home.path());
@@ -73,13 +73,13 @@ async fn the_start_launches_again_every_job_whose_turn_had_not_gone_out_and_leav
   repository(scratch.db(), "bmo-cli", "/checkouts/bmo-cli", &[]).await;
 
   // The jobs are numbered apart from every other test's, since the jobs this process carries are one set for
-  // the whole test binary. 7101 waits for its first turn; 7102 keeps the words of a turn that never came back; 7103 keeps none; 7104 is under
-  // review with the turn its review asked for still taking its checkout back; 7105 keeps words but its turn is
-  // kept in flight for the pickup; 7106 is under review with no turn asked for.
+  // the whole test binary. 7101 waits for its first send; 7102 keeps the words of a send that never came back; 7103 keeps none; 7104 is under
+  // review with the send its review asked for still taking its checkout back; 7105 keeps words but its send is
+  // kept in flight for the pickup; 7106 is under review with no send asked for.
   scratch
     .run(
       r#"INSERT INTO "jobs" ("id", "item_id", "lease_id", "holder_name", "assignment_id", "worker_name",
-           "run_name", "room_id", "state", "started_at", "prompt", "turn_words", "report", "review_turn")
+           "run_name", "room_id", "state", "started_at", "prompt", "owed_words", "report", "review_step")
          VALUES
            (7101, 1, 0, 'harness', 0, 'bmo-cli', NULL, 7, 'starting', $1, 'one', NULL, NULL, NULL),
            (7102, 2, 0, 'harness', 0, 'bmo-cli', 'job-7102', 7, 'running', $1, 'two', 'the work', NULL, 'work'),
@@ -91,11 +91,10 @@ async fn the_start_launches_again_every_job_whose_turn_had_not_gone_out_and_leav
       vec![old.into()],
     )
     .await;
-  agency_server::turn_pickup::keep(
+  agency_server::run_pickup::keep(
     scratch.db(),
-    &agency_server::turn_pickup::InFlight {
+    &agency_server::run_pickup::InFlight {
       session: "bmo-cli~1".into(),
-      turn: 1,
       key: None,
       run: "job-7105".into(),
       agent: "bmo-cli".into(),

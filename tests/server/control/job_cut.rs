@@ -1,17 +1,17 @@
-//! A job's turn cut at its bound (docs/api.md, 「assignments and jobs」): the door marks the job stopped
-//! before it cuts the turn, and the end of the turn reads that mark, so the job is written `stopped` with
+//! A job's send cut at its bound (docs/api.md, 「assignments and jobs」): the door marks the job stopped
+//! before it cuts the send, and the end of the send reads that mark, so the job is written `stopped` with
 //! outcome `stopped` and its item's lease is given back rather than kept for a close.
 
 use std::collections::HashMap;
 
-use agency_jobs::control::work::job_turn_ended;
+use agency_jobs::control::work::job_send_ended;
 use agency_jobs::job_end::keeps_lease;
 use agency_server::Service;
 use agency_server::config::Config;
 use agency_server::now_ms;
 use agency_server::places::Ground;
 use agency_server::queue::stops::{job_stop_reason, mark_job_stopped};
-use agent_session::{Outcome, TurnEnd};
+use agent_session::{Outcome, SendEnd};
 use harness_providers::Machine;
 use serde_json::json;
 
@@ -33,7 +33,7 @@ async fn a_job_cut_at_its_bound_is_stopped_and_its_lease_is_given_back() {
   );
   let ground = Ground::new(&service, &machine, None);
   let began = now_ms();
-  let why = "cut at its 240-minute bound: the job's turn held its item without ending";
+  let why = "cut at its 240-minute bound: the job's send held its item without ending";
 
   scratch
     .run(
@@ -62,7 +62,7 @@ async fn a_job_cut_at_its_bound_is_stopped_and_its_lease_is_given_back() {
   mark_job_stopped(scratch.db(), 41, why).await.unwrap();
   assert_eq!(job_stop_reason(scratch.db(), 41).await.unwrap().as_deref(), Some(why));
 
-  job_turn_ended(&ground, 41, TurnEnd::of("job-41", Outcome::Stopped)).await;
+  job_send_ended(&ground, 41, SendEnd::of("job-41", Outcome::Stopped)).await;
 
   let row = store::one(
     scratch.db(),
