@@ -5522,12 +5522,15 @@ impl<S: Sessions + Send + Sync> Carrier for OnSession<'_, S> {
     // on another, or where the turn's line puts it back for a prefix moved under the session, the session is
     // asked for its handoff first, noted on the item, and the turn opens a new one carrying the job's prompt and
     // its review so far, opened on that handoff (docs/sessions.md, 「The handoff a job's session leaves」).
+    // A session belongs to the login it was opened under, so one the turn would carry under another login's home
+    // is left for a fresh session on the handoff too (agency's docs/cache-fallback.md, 「A job keeps its login」).
     let effort = parts.mapping.effort.as_deref();
-    let resume = self
-      .resume
-      .as_ref()
-      .filter(|resumed| resumed.on(taken, effort))
-      .map(|resumed| resumed.session.clone());
+    let resume = match self.resume.as_ref().filter(|resumed| resumed.on(taken, effort)) {
+      Some(resumed) if resumes_on_its_login(ground, resumed, taken, &parts.accounts).await => {
+        Some(resumed.session.clone())
+      }
+      _ => None,
+    };
 
     if let (Some(left), None) = (&self.resume, &resume) {
       return self.opened_on_handoff(id, taken, &parts, prompt, left).await;
@@ -5587,6 +5590,62 @@ impl<S: Sessions + Send + Sync> Carrier for OnSession<'_, S> {
     }
 
     carried
+  }
+}
+
+/// Whether a turn going out on `taken`, walking `walked` where its resolution named the accounts it walks, runs on the
+/// login the session `resumed` was opened on, where its provider holds logins: a session belongs to the login it was
+/// opened under, so one opened on another login is never resumed under this one's home (agency's
+/// docs/cache-fallback.md, 「A provider that holds logins」). A provider whose run carries one turn on one login goes
+/// out on the road's own login, which must be the session's. One whose run walks its logins inside the turn walks
+/// the session's login first while that login answers the turn's model and is among those it walks (「A job keeps
+/// its login」), so the turn runs there exactly while it is open. A session of no login, opened on the machine's own,
+/// goes on only where the road names none either.
+pub async fn resumes_on_its_login(
+  ground: &Ground,
+  resumed: &agency_server::job_listener::Resumed,
+  taken: &Road,
+  walked: &[String],
+) -> bool {
+  let Ok(provider) = agency_server::control::harness::named(&taken.provider) else {
+    return true;
+  };
+
+  if !provider.holds_logins() {
+    return true;
+  }
+
+  let Some(account) = resumed.account.as_deref() else {
+    return taken.account.is_none();
+  };
+
+  if !provider.walks_accounts_in_turn() {
+    return taken.account.as_deref() == Some(account);
+  }
+
+  if !walked.is_empty() && !walked.iter().any(|id| id == account) {
+    return false;
+  }
+
+  let judging = agency_server::control::claude_accounts::Judging::of(ground);
+  let named = [account.to_owned()];
+
+  match agency_server::control::claude_accounts::walk_named(
+    judging,
+    &taken.provider,
+    &named,
+    Some(&taken.model),
+  )
+  .await
+  {
+    Ok(open) => !open.is_empty(),
+    Err(why) => {
+      eprintln!(
+        "the login {account} a job's session stands on could not be judged, so it is not resumed: {}",
+        why.error
+      );
+      false
+    }
   }
 }
 

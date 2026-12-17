@@ -5,7 +5,8 @@
 //! on that model alone, over the repository's pin, waiting for it rather than falling back; and a job's turn on
 //! Claude Code carried by the account walk itself, going out on the next account where the first answers with
 //! the firewall's 403, the refusal named in its log and its roads, and ending on the login failure a person
-//! settles where every account refuses, rather than waiting.
+//! settles where every account refuses, rather than waiting; a job whose Codex login meets its limit going on on the
+//! next Codex login; and a job's session resumed only on the login it was opened on.
 
 use std::collections::{HashMap, VecDeque};
 use std::os::unix::fs::PermissionsExt;
@@ -2125,4 +2126,153 @@ async fn a_job_whose_stage_was_asked_to_move_goes_out_on_no_road() {
 
   assert!(ended.is_none(), "the job is handed back to its turn's end, which hands the stage on");
   assert!(carrier.turns.is_empty(), "no turn went out");
+}
+
+// A job on a Codex seat whose turn meets its login's limit goes out again on the next Codex login of the same road,
+// not off Codex: a Codex run carries one turn on one login, so the job leaves that login alone (agency's
+// docs/cache-fallback.md, 「A run goes out on one road's account」).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_whose_codex_login_meets_its_limit_goes_on_on_the_next_codex_login() {
+  use agency_server::control::claude_account_changes::{
+    BasePromptGiven, CredentialGiven, Owning, add_owned,
+  };
+  use agency_server::control::claude_accounts::CredentialKind;
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
+  let bin = home.path().join("bin");
+
+  std::fs::create_dir_all(&bin).unwrap();
+  std::fs::write(bin.join("codex"), "#!/bin/sh\nexit 0\n").unwrap();
+  std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o700)).unwrap();
+
+  let peers =
+    std::collections::BTreeMap::from([("PATH".to_owned(), format!("{}:/usr/bin:/bin", bin.display()))]);
+  let ground = standing_naming(&scratch, home.path(), &peers).await;
+  let mut ids = vec![];
+
+  for name in ["codex-first", "codex-second"] {
+    let dir = home.path().join(name);
+
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("auth.json"), r#"{"tokens":{"access_token":"test"}}"#).unwrap();
+    ids.push(
+      add_owned(
+        scratch.db(),
+        "codex",
+        name,
+        &CredentialGiven {
+          kind: Some(CredentialKind::Directory),
+          path: Some(dir.to_string_lossy().into_owned()),
+          ..Default::default()
+        },
+        BasePromptGiven::Keep,
+        &Owning {
+          owner_account: Some(crate::support::grounds::SEED_OWNER),
+          ..Default::default()
+        },
+      )
+      .await
+      .unwrap(),
+    );
+  }
+
+  scratch
+    .run(
+      r#"UPDATE "role_agents" SET "provider" = 'codex', "model" = 'gpt-5.6-sol', "account" = NULL, "fallbacks" = '[]'
+         WHERE "role" = 'worker'"#,
+      vec![],
+    )
+    .await;
+
+  let mut carrier = Ends {
+    ends: VecDeque::from([limit(), TurnEnd::answered("job-7", "Done.")]),
+    turns: vec![],
+  };
+  let (state, outcome, _, _) = carry_job(&ground, &job(), &mut carrier).await.unwrap().expect("an end");
+  let went: Vec<(String, Option<String>)> = carrier
+    .turns
+    .iter()
+    .map(|(road, _, _)| (road.provider.clone(), road.account.clone()))
+    .collect();
+
+  assert_eq!((state.as_str(), outcome), ("ended", None));
+  assert_eq!(
+    went,
+    vec![("codex".to_owned(), Some(ids[0].clone())), ("codex".to_owned(), Some(ids[1].clone()))]
+  );
+}
+
+fn kept_session(provider: &str, account: Option<&str>) -> agency_server::job_listener::Resumed {
+  agency_server::job_listener::Resumed {
+    provider: provider.to_owned(),
+    account: account.map(str::to_owned),
+    model: ITEM_MODEL.to_owned(),
+    session: "11111111-2222-3333-4444-555555555555".to_owned(),
+    effort: None,
+    prefix: None,
+  }
+}
+
+fn on_road(provider: &str, account: Option<&str>) -> Road {
+  Road {
+    provider: provider.to_owned(),
+    model: ITEM_MODEL.to_owned(),
+    account: account.map(str::to_owned),
+  }
+}
+
+// A job's session is resumed only where its turn runs on the login the session was opened on, so a later stage that
+// moved to another account opens a fresh session on the handoff rather than resuming one under another login's home:
+// a Claude Code turn walks the session's login first, so it resumes while that login is open and among those the
+// turn walks, and a Codex turn goes out on its road's one login, which must be the session's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_s_session_is_resumed_only_on_the_login_it_was_opened_on() {
+  use agency_jobs::control::work::resumes_on_its_login;
+
+  let scratch = Scratch::new().await;
+  let home = tempfile::tempdir().unwrap();
+  crate::support::grounds::standalone(&home.path().join("data"));
+  let ground = two_logins(&scratch, home.path()).await;
+  let claude = on_road("claude-code", Some("default"));
+  let on_second = kept_session("claude-code", Some("second"));
+
+  // The session stands on the second login, which is open: the turn walks it first, whatever login the road judged.
+  assert!(resumes_on_its_login(&ground, &on_second, &claude, &[]).await);
+  assert!(
+    resumes_on_its_login(&ground, &on_second, &claude, &["default".to_owned(), "second".to_owned()]).await
+  );
+
+  // A turn whose road names only other logins does not run on the session's.
+  assert!(!resumes_on_its_login(&ground, &on_second, &claude, &["default".to_owned()]).await);
+
+  // A session of no login, opened on the machine's own, goes on only where the road names none.
+  assert!(!resumes_on_its_login(&ground, &kept_session("claude-code", None), &claude, &[]).await);
+  assert!(
+    resumes_on_its_login(&ground, &kept_session("claude-code", None), &on_road("claude-code", None), &[])
+      .await
+  );
+
+  // The second login rests: the turn goes out on another, so the session is not resumed.
+  let until = (chrono::Utc::now().timestamp() + 3_600).to_string();
+
+  scratch
+    .run(
+      r#"INSERT INTO "settings" ("key", "value") VALUES ('rest_until:second', $1)"#,
+      vec![until.into()],
+    )
+    .await;
+  assert!(!resumes_on_its_login(&ground, &on_second, &claude, &[]).await);
+
+  // A Codex turn goes out on its road's own login: the session's alone is resumed.
+  let on_codex = kept_session("codex", Some("codex-first"));
+
+  assert!(resumes_on_its_login(&ground, &on_codex, &on_road("codex", Some("codex-first")), &[]).await);
+  assert!(!resumes_on_its_login(&ground, &on_codex, &on_road("codex", Some("codex-second")), &[]).await);
+
+  // A provider that holds no logins has no login to keep.
+  assert!(
+    resumes_on_its_login(&ground, &kept_session("deepseek", None), &on_road("deepseek", None), &[]).await
+  );
 }
